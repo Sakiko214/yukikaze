@@ -204,3 +204,39 @@ headless 场景测试：`godot_console.exe --headless --path <godot> -s tests/sc
 - `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2)
 - `tests/refs/` — 版本化地面真值（gen_ref.js + terrain/flight/meta JSON）
 - `.godot/` — engine cache, git-ignored
+## P2b-U1 — RadioBus port (DONE, 6/6 headless tests green)
+
+`scripts/radio/` — `radio_bus.gd`（index.html 内联脚本 #1 `createRadio` ~136-395 的 1:1 逻辑移植：
+rows/queue/history/cooldown/pendingWarn 五态 + 内部 clock；`push` 冷却去重（同 `CALLSIGN|kind`
+3.0s 内非 warn 丢弃、warn 延后且每 key 仅留最新）、`tick(dt)` 顺序 = 冷却到期 warn 补播 →
+行老化（age≥life 起 fade 累加，fade≥FADE_OUT 移除）→ 队列晋升（rows<3 时 queue.shift）、
+`enqueueNow` warn 打断末行非 warn（life=age）+ 超 MAX_ROWS 挤旧、MAX_ROWS=3 / MAX_QUEUE=8 /
+MAX_HISTORY=5 / LIFE 3.5~5.0 / FADE_IN 0.18 / FADE_OUT 0.6 / ROW_ALPHA_STEP 0.28 常数全量保留。
+纯逻辑：clock 由 `tick(dt)` 推进（dt 每调用钳制 0..0.25，与上游同），不接引擎时间；
+beep 只发信号 `beep_requested(kind)`（dim 静默、muted 门控在发射点，等价上游 beep() 首行检查）；
+`set_muted` 只暴露总线 mute——全局静音同步（上游 radio.muted 与主引擎联动）属调用方职责。
+行 alpha 公式以 `row_alpha(m, slot)` 暴露供 UI 层复用（UI Control 不在本单元）。
+
+`scripts/radio/radio_audio.gd` — 提示音**运行时 CPU 合成 PCM → AudioStreamWAV**（FORMAT_16_BITS、
+44100Hz、mono、按 kind 缓存 + 4 路 AudioStreamPlayer 轮转）。选 WAV 烘焙而非 AudioStreamGenerator
+回调：上游 WebAudio 参数可逐样本 1:1 还原——warn = 880Hz square ×2（t0 / t0+0.10，dur 0.06），
+chat/info = 1320Hz sine（dur 0.05）；增益包络 setValueAtTime(0.0001) → linearRamp(0.05, +0.008s) →
+exponentialRamp(0.0001, +dur)（指数段 v(t)=0.05·(0.0001/0.05)^((t−0.008)/(dur−0.008)) 与 WebAudio
+同式），幅度 0.05 烘进样本、player volume_db=0 对应上游 gain 0.05 接主总线。Generator 路线在
+headless/无声卡下依赖设备缓冲且 underrun 破坏确定性；烘焙为一次性纯函数，回放完全确定。
+
+`tests/radio_test.gd` — 合成时钟测试（SceneTree `_init`+`quit` 形态，无渲染依赖）：
+(a) 冷却去重（同 key spam → null 不入 history；同 callsign 异 kind 不受冷却）
+(b) warn 优先/打断（末行非 warn → life=age；超 3 行挤最旧）
+(c) 淡出 tick 边界 ±1 格（observed: life=4.995 → fade_start=5.000 → removed=5.550，tick=0.05）
+(d) 延后 warn 补播（每 key 仅留最新；clock 3.1 补播入 history）
+(e) 静音总线 0 beep；解除后 warn 发 beep、dim 静默
+(f) 队列上限 8（12 连推后 shift 最旧）+ 行淡出后晋升
+运行：`C:/pinoeer/tools/godot/godot_console.exe --headless --path <repo>/godot -s tests/radio_test.gd`
+退出码全过 0。**测试注意**：tick 的 0.25 钳制是每调用语义——合成推进大时段须用 ≤0.25 步长序列
+（首版测试用大 tick 全部停在冷却期内而误报）。
+
+已知偏差（记录在案）：消息 `time` 字段上游为 `Date.now()`（仅记录、逻辑不消费），本移植用内部
+clock 秒；`life` 随机源上游为无种子 `Math.random()`，本移植 `RandomNumberGenerator`（默认 randomize，
+测试 `seed_rng` 固定）——逻辑语义不变，仅确定性可测。`--headless --import` 零告警；
+input/terrain/flight/model/scene 既有测试全绿。
