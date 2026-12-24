@@ -414,3 +414,26 @@ pod/faf 形态。**GDScript 4.8 教训**：`String(float)` 构造不存在（用
 运行：`godot_console.exe --headless --path <repo>/godot -s tests/hud_data_test.gd`。
 既有套件全绿（input 6/6、terrain、flight、model、scene 3/3、radio、weapons 49/49、flight_control 5/5）；
 `--headless --import` 零告警。
+
+## P2c — combat integration into the flyable scene (DONE, scene_test 4/4, demo shot verified)
+
+`scripts/game/combat_manager.gd`（Node）— 武器/锁定/无线电接入层：持有 weapons.gd 状态字典
+（player 镜像自飞行状态 + enemies/facilities/弹体数组 + flare 池）；每帧读 InputBus
+held/just（gun=Space 物理键、missile、flares/flares_alt、lock_cycle）驱动
+Weapons.tick_gun/fire_missile/drop_flare/update_bullets/update_missiles/update_flares/
+tick_ammo + LockSys.cycle_lock/update_lock；LockSys 锁定价门（lock_t≥0.5 且有目标→制导）。
+表现层：池化 MeshInstance3D（tracer=拉伸盒+青自发光、missile=CylinderMesh 锥+橙自发光、
+flare=小球+亮黄白自发光；预热线程 32/8/12，发射点生成、逐帧同步逻辑状态、过期回收）；
+DUMMY 靶 = 静态敌人字典 + 紫自发光盒（默认玩家起点前方 3.5 km，YUKIKAZE_DUMMY_DIST 覆盖）；
+RadioBus 实例（锁定/导弹/热诱弹播报，radio.tick 每帧）。
+
+`scripts/main.gd`：实例化 CombatManager（_setup_combat）；YUKIKAZE_DEMO=2 脚本战斗序列
+（平飞 → 枪爆 1.5-2.0s → Tab 锁定 2.8s → 导弹 3.0s → 热诱弹 3.15s → 保持待截图）；
+DEMO=1 飞行演示保持。`tests/scene_test.gd` T4：combat manager 节点 + dummy + 池初始化 +
+合成 fire→update 循环断言（gun=2 双门、missile=2 齐射、flare=2..3 簇、锁定命中 dummy、
+池节点数=弹体数）。
+
+**4.8 实证（8 组对照）**：3800 m 天空穹顶遮挡其外一切物体（5 km dummy 不可见、2 km 可见；
+no_depth_test/transparency/sorting_offset 变体均无效；放大穹顶半径的 SphereMesh 替换块
+则整块不渲染）。最终配置：穹顶保持 3800（天空外观不变）、dummy 默认 3.5 km（穹顶内）、
+战斗材质保持普通不透明自发光。tracer 寿命 1.5 s × 1200 m/s = 1800 m < 3800 → 全程可见。

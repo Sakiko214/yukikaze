@@ -26,6 +26,7 @@ const SeaCloudsMod := preload("res://scripts/visual/sea_clouds.gd")
 const FlightControl := preload("res://scripts/flight/flight_control.gd")
 const PlayerModel := preload("res://scripts/model/player_model.gd")
 const ChaseCamera := preload("res://scripts/camera/chase_camera.gd")
+const CombatManager := preload("res://scripts/game/combat_manager.gd")
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -45,8 +46,12 @@ var _noterrain := false
 var _cam_top := false
 var _prodbox := false
 var _cull_test := false
-var _demo := false                       # YUKIKAZE_DEMO=1：脚本驱动飞行（截图前演示控制回路）
+var _demo := 0                           # 1=飞行演示；2=战斗演示（枪/锁/弹/热诱弹脚本序列）
 var _demo_t := 0.0
+var _d2_locked := false
+var _d2_msl := false
+var _d2_flr := false
+var _combat: Node
 var _player: Node3D
 var _fc_st: Dictionary                   # flight_control 状态（pos/quat/speed/...）
 var _chase                                # chase_camera.gd 实例（追尾相机；无类型避免成员误检）
@@ -61,6 +66,7 @@ func _ready() -> void:
 	_parse_shot_args(OS.get_cmdline_user_args(), OS.get_environment("YUKIKAZE_TERRAIN_GRID"))
 	_build_world()
 	_setup_flight()
+	_setup_combat()
 	_place_camera()
 
 ## 参数解析（纯函数化以便 scene_test 注入伪参数）。
@@ -78,8 +84,8 @@ func _parse_shot_args(args: PackedStringArray, env_grid: String) -> void:
 			_fog_off = true
 		elif a == "YUKIKAZE_CULLTEST=1":
 			_cull_test = true
-		elif a == "YUKIKAZE_DEMO=1":
-			_demo = true
+		elif a.begins_with("YUKIKAZE_DEMO="):
+			_demo = int(a.substr("YUKIKAZE_DEMO=".length()))
 		elif a == "YUKIKAZE_PRODBOX=1":
 			_prodbox = true
 		elif a == "YUKIKAZE_CAM_TOP=1":
@@ -184,14 +190,40 @@ func _setup_flight() -> void:
 	# 追尾相机首帧初始化：pos - f×90 + ŷ×26（f=(0,0,-1)）
 	_chase.position = _fc_st["pos"] + Vector3(0.0, 26.0, 90.0)
 
+func _setup_combat() -> void:
+	_combat = CombatManager.new()
+	_combat.name = "CombatManager"
+	add_child(_combat)
+	# P2c 实证：3800 m 天空穹顶遮挡其外物体（8 组对照）——dummy 默认 3.5 km
+	# （穹顶内可见）；YUKIKAZE_DUMMY_DIST 可覆盖（>3800 将被穹顶吞没，记录在案）。
+	var _ddist := 3500.0
+	for _a in OS.get_cmdline_user_args():
+		if _a.begins_with("YUKIKAZE_DUMMY_DIST="):
+			_ddist = float(_a.substr("YUKIKAZE_DUMMY_DIST=".length()))
+	_combat.setup(Vector3(Terrain.AF_X, 10500.0, Terrain.AF_Z), Vector3(0.0, 0.0, -1.0), _ddist)
+
 func _step_flight(delta: float) -> void:
 	if _player == null:
 		return
 	var held: Dictionary = {}
+	var just: Dictionary = {}
 	var assist := _assist
-	if _demo:
-		_demo_t += delta
+	_demo_t += delta
+	if _demo == 1:
 		held = {"move_pitch_up": _demo_t < 2.0}     # 爬升 2s 后改平（截图展示姿态）
+	elif _demo == 2:
+		# 战斗演示序列（~180 帧内）：平飞 → 枪爆 1.5-2.0s → 锁定 2.8s → 导弹 3.0s → 热诱弹 3.15s
+		if _demo_t >= 1.5 and _demo_t < 2.0:
+			held["gun"] = true
+		if _demo_t >= 2.8 and not _d2_locked:
+			_d2_locked = true
+			just["lock_cycle"] = true
+		if _demo_t >= 3.0 and not _d2_msl:
+			_d2_msl = true
+			just["missile"] = true
+		if _demo_t >= 3.15 and not _d2_flr:
+			_d2_flr = true
+			just["flares"] = true
 	else:
 		var bus := get_node_or_null("/root/InputBus")
 		if bus:
@@ -200,7 +232,14 @@ func _step_flight(delta: float) -> void:
 			if bus.just("assist_toggle"):
 				_assist = not _assist
 			assist = _assist
+			for ja in ["missile", "flares", "flares_alt", "lock_cycle"]:
+				just[ja] = bus.just(ja)
+	# 机炮 = Space 物理键（P1a InputMap 无 space 动作；物理键码与上游 e.code 审计同源）
+	held["gun"] = held.get("gun", false) or (
+		_demo == 0 and Input.is_physical_key_pressed(KEY_SPACE))
 	FlightControl.tick(delta, _fc_st, held, assist)
+	if _combat:
+		_combat.tick(delta, _fc_st, held, just)
 	_player.global_position = _fc_st["pos"]
 	_player.global_basis = Basis(_fc_st["quat"])
 	var cam_st := {

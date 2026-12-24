@@ -85,12 +85,42 @@ func _run_tests() -> void:
 				_fail("T3", "env grid override failed: %d" % main._grid_n)
 			else:
 				_pass("T3 (shot args: path/frames/default-90/env-grid)")
+	# T4 — combat manager：节点/dummy/池初始化/合成 fire→update 循环
+	var cm: Node = main.get_node_or_null("CombatManager")
+	if cm == null:
+		_fail("T4", "CombatManager node missing")
+	else:
+		var enemies: Array = cm.st.get("enemies", [])
+		var dummy_node := cm.get_node_or_null("DummyTarget")
+		var ps: Dictionary = cm.pool_sizes()
+		if enemies.size() != 1 or dummy_node == null or not bool((dummy_node as MeshInstance3D).visible):
+			_fail("T4", "dummy target missing/hidden: enemies=%d node=%s" % [enemies.size(), str(dummy_node != null)])
+		elif int(ps.get("tracer_free", 0)) < 20 or int(ps.get("missile_free", 0)) < 6 or int(ps.get("flare_free", 0)) < 8:
+			_fail("T4", "pools not initialized: %s" % str(ps))
+		else:
+			var r: Dictionary = cm.debug_cycle()
+			print("  [T4] cycle=", str(r))
+			if int(r.get("gun", 0)) != 2:
+				_fail("T4", "gun burst spawned %s expected 2 (double gate)" % str(r.get("gun")))
+			elif int(r.get("missile", 0)) != 2:
+				_fail("T4", "missile volley spawned %s expected 2" % str(r.get("missile")))
+			elif int(r.get("flare", 0)) < 2 or int(r.get("flare", 0)) > 3:
+				_fail("T4", "flare salvo %s expected 2..3" % str(r.get("flare")))
+			elif not bool(r.get("locked", false)):
+				_fail("T4", "cycle_lock did not acquire dummy target")
+			elif bool(r.get("msl_target_null", true)):
+				_fail("T4", "missile has no guiding target")
+			elif int(r.get("nodes", 0)) != int(r.get("p_bullets", 0)) + int(r.get("missiles", 0)) + int(r.get("flares", 0)):
+				_fail("T4", "pooled node count mismatch: %s" % str(r))
+			else:
+				_pass("T4 (combat manager: dummy+pools+synthetic cycle %d/%d/%d)" % [
+					r.get("gun"), r.get("missile"), r.get("flare")])
 	# harness false-green guard
-	if results.size() != 3:
+	if results.size() != 4:
 		failures += 1
-		print("FAIL harness: only %d/3 tests recorded: %s" % [results.size(), str(results)])
+		print("FAIL harness: only %d/4 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (3 tests)")
+		print("ALL PASS (4 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)
