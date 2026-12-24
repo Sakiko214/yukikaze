@@ -1,0 +1,66 @@
+# ---------- 操作系统 ----------
+.DS_Store
+.DS_Store?
+._*
+.AppleDouble
+.LSOverride
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ---------- 编辑器 / IDE ----------
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.project
+.classpath
+.settings/
+nbproject/
+
+# ---------- 依赖与构建产物 ----------
+node_modules/
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+dist/
+build/
+*.zip
+*.tar.gz
+*.7z
+
+# ---------- 日志与临时文件 ----------
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.tmp
+tmp/
+temp/
+
+# ---------- 本地环境 / 敏感信息（防止误提交密钥） ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.env.local
+.npmrc
+.netrc
+credentials.json
+secrets.json
+
+# ---------- 备份与临时脚本 ----------
+*.bak
+*.backup
+*~
+
+# ---------- 本地预览服务 ----------
+.serve/
