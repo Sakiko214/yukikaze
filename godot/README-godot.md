@@ -321,6 +321,52 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
 平价测试命令（exit 0 当且仅当全过）：
 `godot_console.exe --headless --path <godot dir> -s tests/enemy_ai_test.gd`
 
+## P3-AI-2 — spawn systems / friendlies / DK / director / recon events standalone ports (DONE, 70/70 headless tests green)
+
+**独立逻辑类；main.gd/场景集成属后续单元。** 单文件决定：五系统共享同一 state 注入契约
+且互相调用（director→spawnIngress/spawnJAM/spawnAnomaly；updateFriendlies→enemy_ai.ai_update
++ updateDancingKnight；wingCmd 共享），拆分徒增契约重复。
+
+- `scripts/ai/spawn_system.gd` — 上游锚点（当前树实证）：setWingCmd 6056（幂等；focus 选
+  mslTarget、special/mimic 回退最近普通 JAM）、spawnFriendly 8015、updateFriendlies 8034
+  （dying 倒数/DK 分派/僚机指令/evade fireT≥1.2 压制）、spawnDancingKnight 8092（dkCount≥2
+  →null）、dkSummon 8119（二次按→leave）、updateDancingKnight 8144（3500² 目标选择 ew×0.35、
+  follow 1500 丢目标、leave 5km/40s 消失、速度带 280~460、机头转向 min(1.8dt,0.06)、
+  激光锥 cos4°=0.9976∧<1500、锁定 0.3s→脉冲 0.25s/冷却 2.5s、dps 24、Unit B5 beam+obj 清除）、
+  spawnJAM 8309（**Unit-C y 契约**：尊重调用方 y、地形下限 +320、缺省 3000±150；机场净空
+  <10km→10.5km 径向推；特殊 JAM 10km 净空→null；mimic rand<0.4）、spawnIngress 8349
+  （±63° 扇形 1000~2200、编队 ±190、ey=max(terrain+150, 3000±150)、上限 MAX+8）、
+  updateJAM 8390（foes=friendlies+player scratch 复用 B15-1、tutorial t>25 离场、dying 倒数、
+  对玩家长锁导弹 lockT rand(30,60)/rand(50,90)、hostile<1∧p0.15→导弹 turn1.2/spd500/life26/
+  boost0.3）、spawnAnomaly 9651、recon 事件 9692-9790（cd rand(18,30)/rand(25,45)/fail 8；
+  门 MODE≠faf∧y>5000∧!banshee；highCount>4→null；A faf_flyby 3 机 peaceful/hp1e9
+  fy clamp(6000,10600)；B unknown_mimic 1~2 架 my clamp(8000,10600)；C jam_probe 1~2 架
+  y clamp(7000,10600) evHigh/probe/hp1e9；**dd>5200∨stateT>34 删除——Unit C 事件带保证
+  10.5km 巡航存活**）、updateDirector 9964（jam cd rand(24,38)×0.8 雷达；类型 r>0.78∧t>90
+  crystal/r>0.52 diamond/elite r<0.14@t>150；变体 ew r<0.16@t>60 唯一/swarm r<0.18@t>100
+  3~4 架；超编 +4 退场；FAF cd rand(22,34)×(1+0.65 链路)；事件 cd rand(40,60) pick=eventN%3
+  →anomaly/crystal 集群/女妖播报）。
+- **fire_intents 接线**：update_jam/update_friendlies 分派 enemy_ai.ai_update 后把返回的
+  gun/msl intents 推入 st.e_bullets/st.missiles（上游 aiUpdate 直推的等价接线）；
+  flare_ai 池机制归集成方。DK 激光伤害走 weapons.gd kill_enemy/facility_hit_check（120dt
+  光束可波及低空设施）。
+- **死代码标注**：e.high 上游从未赋值（仅读，director 超编退场 !e.high 恒真）。
+- `tests/spawn_test.gd` — 70/70 绿（exit 0）：(a) Unit-C y 契约全例（尊重 8000/缺省带
+  2850-3150/下限抬升 320/高地形的 5320/友好机同契约/机场净空 10500/特殊 JAM 净空/软上限 14）；
+  (b) 侦察事件 120 tick 巡航存活（dd>5200 不误触发）+ 远距删除判别 + endReconEvent cd≥25 +
+  A 类 peaceful/ingress + high>4 门 + fail cd 8 + faf 模式门；(c) follow 编队带 600 步/
+  focus 标记+dogfight 持久+幂等+free 清零+重选+special 回退最近普通 JAM/evade 分散/
+  dying 清除 obj+beam；(d) DK 召唤字段/上限 2/二次按 leave/激光时序（lock 0.3s→fire→
+  killEnemy 路径 combat_stats.kills=1）/beam 复用 newObjs=1/leave 清除/编队收敛；
+  (e) 导演 600s 种子模拟（首刷 t≈0.017/faf t≈4.017/间隔 ≥23.9s/anomaly ≥1/全有限）+
+  ew/swarm/默认 ingress 变体门直测 + ew 唯一性 + 高空分支隔离 + JAM 长锁导弹
+  （形状/冷却/hostile 上限）；(f) 全生成态有限 + 300 步更新有限 + 弹体有限 +
+  tutorial 离场/dying 倒数/非 jam 跳过。导演 600s 实测：jam 事件 2（cap 6 达顶后阻塞——
+  无 enemy 更新时敌机不死亡，符合上游行为）、enemies 6/friendlies 6/anomalies 4。
+
+平价测试命令（exit 0 当且仅当全过）：
+`godot_console.exe --headless --path <godot dir> -s tests/spawn_test.gd`
+
 ## Phased plan
 
 | Phase | Scope | Status |
@@ -333,14 +379,15 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
 | P2b-LOGIC | weapons/ballistics/lock standalone logic ports | **DONE** — 49/49 behavior-contract tests; main.gd 集成 pending |
 | P2 | HUD + weapons | pending |
 | P3-AI-1 | enemy AI state machine standalone port | **DONE** — 77/77 behavior-contract tests; main.gd 集成 pending |
+| P3-AI-2 | spawn systems/friendlies/DK/director/recon standalone ports | **DONE** — 70/70 tests; main.gd 集成 pending |
 | P3 | AI + modes | pending |
 | P4 | audio + facilities | pending |
 
 ## Layout
 
-- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/ai/` = P3-AI-1, `scripts/main.gd` = 场景根)
+- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/ai/` = P3-AI-1/P3-AI-2, `scripts/main.gd` = 场景根)
 - `scenes/` — `.tscn` scenes (`main.tscn` = P1b 最小可运行场景，run/main_scene)
-- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2, `weapons_test.gd` = P2b-LOGIC, `enemy_ai_test.gd` = P3-AI-1)
+- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2, `weapons_test.gd` = P2b-LOGIC, `enemy_ai_test.gd` = P3-AI-1, `spawn_test.gd` = P3-AI-2)
 - `tests/refs/` — 版本化地面真值（gen_ref.js + terrain/flight/meta JSON）
 - `.godot/` — engine cache, git-ignored
 ## P2b-U1 — RadioBus port (DONE, 6/6 headless tests green)
