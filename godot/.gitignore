@@ -3,6 +3,7 @@
 
 # Export output
 export/
+build/
 
 # Compiled translation binaries
 *.translation
