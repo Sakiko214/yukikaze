@@ -474,3 +474,26 @@ recon/faf 横幅文案 (d) 日志顺序+alpha 钳制+warn 透传 (e) 无线电�
 运行：`godot_console.exe --headless --path <repo>/godot -s tests/hud_panel_test.gd`。
 窗口验证：`godot.exe --path godot res://scenes/hud_preview.tscn -- "YUKIKAZE_SHOT=<png>" "YUKIKAZE_SHOT_FRAMES=140"`
 → 面板齐全、CJK 无豆腐、无线电双行淡出梯度可见。既有套件全绿；`--headless --import` 零告警。
+
+## P4-AUDIO — WebAudio synth port (DONE, audio_test 4/4 green)
+
+`scripts/audio/sfx_synth.gd` — 纯逻辑合成参数表：`SFX_TABLE` 18 例（上游 sfx switch 13 例
+shoot/shootE/hit/boom/bigboom/hurt/shield/pickup/warn/msl/scan/data/lock + 附属函数 5 例
+msl_pulse/radio_beep/laser_hum/banshee_rumble/muffled_boom），toneAt 指数包络逐样本公式
+（vol→0.0001 over dur，频率 f0→max(1,f1) over dur，TAIL 0.03 尾窗），noise 0.7s 缓冲
+（播种 LCG，偏差记录：上游 Math.random），setMasterVol 语义 max(0,v)+ramp，
+gain_to_db（0→-80dB），updateEngineSound 调制律纯函数（target 46+speed·0.05+ab·26；
+平滑 min(1,dt·2)/min(1,dt·3)；gain 0.045+ab·0.03 门控 alive&&playing&&!photo&&!muted）。
+
+`scripts/audio/audio_bus.gd` — Node：AudioStreamPlayer 轮转池 8 + 按案例缓存的
+AudioStreamWAV 烘焙（FORMAT_16_BITS 44100 mono，radio_audio 同方案）；主增益链 = 每播放器
+volume_db = gain_to_db(master_cur)（上游 masterGain 语义，ramp 0.4s 线性）；mute→-80dB；
+引擎声 = 1s 循环锯齿波烘焙（含一阶低通 240Hz 近似）+ pitch_scale=freq/46 频率调制 +
+volume_db 增益调制（偏差记录：上游实时振荡器 → 调制循环回放，调制律 1:1）。
+本单元不接 main.gd（无所有权）——游戏循环调用 play/set_master_vol/set_muted/
+update_engine/start_engine。
+
+`tests/audio_test.gd` — (a) 18 例烘焙：有限 + 时长 ±10% + 峰值 ≤ Σ组件增益；
+(b) 噪声同种子逐样本一致/异种子不同；(c) dB 映射 + ramp 收敛 + mute→-80dB + 恢复；
+(d) 引擎律采样点 46/76/102 + 0.045/0.075/0 + 平滑收敛 + bus 状态收敛。
+headless 帧率 >60fps：ramp 等待用 150 帧而非 40。
