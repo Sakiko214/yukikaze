@@ -577,3 +577,31 @@ KILL/HIT 淡出、浮动世界文字、红晕（径向渐变→10 级同心矩�
 (b) 7 种 contact_style (c) radar_xy 范围缩放+钳制+yaw (d) jam 门控六态 (e) 击杀过期过滤
 (f) vignette 五态 (g) 节点构建+feed 无崩溃。运行同前套件形态。
 既有套件全绿（含 scene_test 5/5）；`--headless --import` 零告警。
+
+## P2d — HUD/audio integration + fog verdict (DONE, scene_test 5/5, shot verified)
+
+`scripts/main.gd`：HudPanel（class_name，自身即 CanvasLayer，命名 HudLayer）每帧
+`feed(HudData.build_hud_data(活值快照), combat.radio)`——spd/alt 取自飞行状态、HP/SHD 取自
+combat st.player（主场景初始化 hp100/shield50 + 上游护盾缓回 2.2/s 与 hurtPlayer 同律
+（dmg12 盾先 inv0.6，地形 guard 拉起跳变触发））、MSL/FLR 取自 combat st（tick_ammo 回充活值）、
+comm 日志 = radio_bus 活行；_gLoad 按上游公式（1+|pit|·pitchRate·speed/55）。
+audio_bus：主音量 0.8、start_engine + 每帧 update_engine（速度/AB 调制律 1:1）；
+SFX 轮询触发：shoot（弹体增边沿，0.05s 节流）、msl（导弹增）、lock（锁定获取边沿）、
+hurt（guard 拉起）、bigboom（敌 dying 边沿）、boom（hp 归零边沿）、M 键静音（InputBus mute）。
+未能接线（记录）：msl_pulse（需敌方导弹 <2500——移植仅友弹）、banshee_rumble / laser_hum
+（需 AI/生成单元敌机与友机激光——P3 接入后轮询补线）、flare 无上游 sfx 案例。
+
+**雾核对（verdict）**：上游 RECON 线性雾 `THREE.Fog(0x103f34, 12000, 65000)`
+（index.html 11765 + 11864 setMode 赋值；FAF 6000/48000；初始 6000/30000）。
+巡航 10.5 km 处上游 factor = max(0,(10500−12000)/53000) = **0.0**——上游地面无雾。
+移植旧参数（指数 density 1e-4）在 10 km 给 ~65-100% → 均匀墨青即"全雾"假象 → **修正**：
+density 1.2e-5（巡航 ~0.10）+ fog_height 20000 / height_density 1e-6（高度近平，上游线性雾
+与高度无关）；指数律无法精确复现线性律（远端 65 km 处 ~0.54 vs 上游 1.0，记录偏差）。
+NOSKY 对照截图证实修正后巡航地面可见（山脊起伏+顶点色）；SKY-on 截图 3.8 km 以外的均匀墨青
+为**穹顶球遮罩**（P2c 八组对照实证，与雾参数无关——上游穹顶 depthWrite/depthTest false 纯背景，
+移植穹顶遮其外物体；dummy 因此置于 3.5 km）。前后截图：shot_p2c_probe_final.png（旧雾全墨青）
+vs shot_p2d.png / shot_p2d_nosky.png（HUD 活值 + 修正雾 + 地面可见）。
+
+`tests/scene_test.gd` T5：HudLayer 存在 + 快照活值（spd>0）+ AudioBus 存在 + 引擎状态收敛
+（102 Hz / 0.075）。窗口 DEMO=2 截图：HUD 全面板活值（HP100/SHD50/SPD1141km/h/ALT10500/
+MSL4/12/FLR127/128/通讯日志三行 WSO 播报）叠加 3D 场景。

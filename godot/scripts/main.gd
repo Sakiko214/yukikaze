@@ -27,6 +27,8 @@ const FlightControl := preload("res://scripts/flight/flight_control.gd")
 const PlayerModel := preload("res://scripts/model/player_model.gd")
 const ChaseCamera := preload("res://scripts/camera/chase_camera.gd")
 const CombatManager := preload("res://scripts/game/combat_manager.gd")
+const HudData := preload("res://scripts/hud/hud_data.gd")
+const AudioBusMod := preload("res://scripts/audio/audio_bus.gd")
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -52,6 +54,19 @@ var _d2_locked := false
 var _d2_msl := false
 var _d2_flr := false
 var _combat: Node
+var _hud: CanvasLayer                 # HudPanel（自身即 CanvasLayer）
+var _audio: Node                      # audio_bus 实例
+var _gtime := 0.0
+var _gload := 1.0
+var _muted := false
+var _prev_agl := 0.0
+var _last_bullets := 0
+var _last_missiles := 0
+var _last_hud: Dictionary = {}
+var _shot_sfx_cd := 0.0
+var _lock_prev := false
+var _prev_dying: Dictionary = {}
+var _dead_prev := false
 var _player: Node3D
 var _fc_st: Dictionary                   # flight_control 状态（pos/quat/speed/...）
 var _chase                                # chase_camera.gd 实例（追尾相机；无类型避免成员误检）
@@ -67,6 +82,8 @@ func _ready() -> void:
 	_build_world()
 	_setup_flight()
 	_setup_combat()
+	_setup_hud()
+	_setup_audio()
 	_place_camera()
 
 ## 参数解析（纯函数化以便 scene_test 注入伪参数）。
@@ -164,7 +181,13 @@ func _build_world() -> void:
 	env.ambient_light_energy = 1.2
 	env.fog_enabled = not _fog_off
 	env.fog_light_color = env.background_color
-	env.fog_density = 0.0001                              # ≈ 线性雾远端 30000（近似，记录）
+	# P2d 雾核对：上游 RECON 线性雾 Fog(0x103f34, 12000, 65000)（index.html 11765/11864）——
+	# 巡航 10.5 km 处 ground factor = max(0,(10500-12000)/53000) = 0（地面无雾）。
+	# Godot 4 为指数高度雾，无法精确复现线性律：密度取巡航点近似
+	# （1-e^-1.2e-5·9240 ≈ 0.10 vs 上游 0.0），高度参数使雾随高度近平（上游线性雾与高度无关）。
+	env.fog_density = 0.000012
+	env.fog_height = 20000.0
+	env.fog_height_density = 0.000001
 	we.environment = env
 	add_child(we)
 	print("[main] stage: env done")
@@ -202,6 +225,44 @@ func _setup_combat() -> void:
 			_ddist = float(_a.substr("YUKIKAZE_DUMMY_DIST=".length()))
 	_combat.setup(Vector3(Terrain.AF_X, 10500.0, Terrain.AF_Z), Vector3(0.0, 0.0, -1.0), _ddist)
 
+func _setup_hud() -> void:
+	# P2d：HudPanel（class_name，自身即 CanvasLayer）——每帧 feed 活值快照
+	_hud = HudPanel.new()
+	_hud.name = "HudLayer"
+	add_child(_hud)
+	var p: Dictionary = _combat.st["player"]
+	p["hp"] = 100.0
+	p["hpMax"] = 100.0
+	p["shield"] = 50.0
+	p["shieldMax"] = 50.0
+	p["inv"] = 0.0
+	p["msl_regen"] = 0.0
+
+func _setup_audio() -> void:
+	# P2d：audio_bus——主音量默认 0.8；引擎声链启动；M 静音经 InputBus mute 动作
+	_audio = AudioBusMod.new()
+	_audio.name = "AudioBus"
+	add_child(_audio)
+	_audio.set_master_vol(0.8, 0.0)
+	_audio.start_engine()
+
+## 上游 updatePlayer 护盾缓回：min(shieldMax, shield + 2.2·dt·diffMul)；diff normal=1.0。
+func _regen_shield(dt: float) -> void:
+	var p: Dictionary = _combat.st["player"]
+	p["shield"] = minf(float(p.get("shieldMax", 50.0)), float(p.get("shield", 0.0)) + 2.2 * dt)
+	p["inv"] = maxf(0.0, float(p.get("inv", 0.0)) - dt)
+
+## 上游 hurtPlayer（weapons.gd 8710）同律：dmg 12·diffMul、护盾优先、inv 0.6。
+func _hurt_player(dmg: float) -> void:
+	var p: Dictionary = _combat.st["player"]
+	if float(p.get("inv", 0.0)) > 0.0:
+		return
+	if float(p.get("shield", 0.0)) > 0.0:
+		p["shield"] = maxf(0.0, float(p.get("shield", 0.0)) - dmg)
+	else:
+		p["hp"] = float(p.get("hp", 0.0)) - dmg
+	p["inv"] = 0.6
+
 func _step_flight(delta: float) -> void:
 	if _player == null:
 		return
@@ -237,11 +298,14 @@ func _step_flight(delta: float) -> void:
 	# 机炮 = Space 物理键（P1a InputMap 无 space 动作；物理键码与上游 e.code 审计同源）
 	held["gun"] = held.get("gun", false) or (
 		_demo == 0 and Input.is_physical_key_pressed(KEY_SPACE))
+	var prev_agl := float(_fc_st["ra"])
 	FlightControl.tick(delta, _fc_st, held, assist)
 	if _combat:
 		_combat.tick(delta, _fc_st, held, just)
+		_p2d_post_tick(delta, held, just, prev_agl)
 	_player.global_position = _fc_st["pos"]
 	_player.global_basis = Basis(_fc_st["quat"])
+	_gtime += delta
 	var cam_st := {
 		"pos": _fc_st["pos"], "quat": _fc_st["quat"], "ab": _fc_st["ab"],
 		"boost_t": 0.0, "shake": 0.0, "landscape": false, "huges": [],
@@ -250,6 +314,84 @@ func _step_flight(delta: float) -> void:
 	_camera.global_position = r["position"]
 	_camera.global_basis = r["basis"]
 	_camera.fov = float(r["fov"])
+
+func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: float) -> void:
+	var p: Dictionary = _combat.st["player"]
+	# 地形 guard 拉起跳变 → hurtPlayer（上游 updateTerrainGuard 同位调用）
+	var post_agl := float(_fc_st["ra"])
+	if post_agl - prev_agl > 20.0:
+		_hurt_player(12.0)
+		_audio.play("hurt")
+	_regen_shield(delta)
+	# 过载显示值（上游 updatePlayer：1 + |pit|·pitchRate·speed/55）
+	var pit := (1.0 if held.get("move_pitch_up", false) else 0.0) - \
+		(1.0 if held.get("move_pitch_down", false) else 0.0)
+	_gload = 1.0 + absf(pit) * 1.25 * float(_fc_st["speed"]) / 55.0
+	# SFX 触发：轮询 combat 状态变化
+	var nb: int = (_combat.st["p_bullets"] as Array).size()
+	_shot_sfx_cd = maxf(0.0, _shot_sfx_cd - delta)
+	if nb > _last_bullets and _shot_sfx_cd <= 0.0:
+		_audio.play("shoot")
+		_shot_sfx_cd = 0.05
+	_last_bullets = nb
+	var nm: int = (_combat.st["missiles"] as Array).size()
+	if nm > _last_missiles:
+		_audio.play("msl")
+	_last_missiles = nm
+	if _combat.st["msl_target"] != null:
+		if not _lock_prev:
+			_audio.play("lock")
+		_lock_prev = true
+	else:
+		_lock_prev = false
+	# 敌机死亡边沿 → bigboom；玩家 hp 归零边沿 → boom（上游 killEnemy/坠毁同位）
+	for e_v in _combat.st["enemies"]:
+		var e: Dictionary = e_v
+		var ed := float(e.get("dying", 0.0))
+		var prev_ed := float(_prev_dying.get(e, 0.0))
+		if ed > 0.0 and prev_ed <= 0.0:
+			_audio.play("bigboom")
+		_prev_dying[e] = ed
+	var hp_now := float(_combat.st["player"].get("hp", 100.0))
+	if hp_now <= 0.0 and not _dead_prev:
+		_audio.play("boom")
+	_dead_prev = true
+	# 引擎声调制（上游 updateEngineSound）
+	_audio.update_engine(delta, float(_fc_st["speed"]), bool(_fc_st["ab"]), true, true, false)
+	# M 静音（InputBus mute 动作）
+	if just.get("mute", false):
+		_muted = not _muted
+		_audio.set_muted(_muted)
+	# HUD 快照（活值）+ feed
+	_last_hud = _hud_snapshot()
+	_hud.feed(_last_hud, _combat.radio)
+
+func _hud_snapshot() -> Dictionary:
+	var p: Dictionary = _combat.st["player"]
+	var f: Vector3 = _fc_st["quat"] * Vector3(0.0, 0.0, -1.0)
+	var st: Dictionary = {
+		"mode": "recon",
+		"player": {
+			"x": _fc_st["pos"].x, "y": _fc_st["pos"].y, "z": _fc_st["pos"].z,
+			"vx": _fc_st["vel"].x, "vy": _fc_st["vel"].y, "vz": _fc_st["vel"].z,
+			"forward": {"x": f.x, "y": f.y, "z": f.z},
+			"speed": _fc_st["speed"], "ab": _fc_st["ab"],
+			"hp": p.get("hp", 100.0), "hpMax": p.get("hpMax", 100.0),
+			"shield": p.get("shield", 50.0), "shieldMax": p.get("shieldMax", 50.0),
+			"msl": p.get("msl", 0), "mslRegen": p.get("msl_regen", 0.0),
+			"gunHeat": 0.0, "gunHot": false,
+			"scanDone": 0, "flareN": p.get("flare_n", 128),
+			"_gLoad": _gload,
+		},
+		"enemies": _combat.st["enemies"],
+		"friendlies": [],
+		"rng_seed": 20261225,
+		"combat_stats": _combat.st.get("combat_stats", {}),
+		"score": _combat.st.get("score", 0),
+		"mission_t": _gtime,
+		"flare_cd": _combat.st.get("flare_cd_t", 0.0),
+	}
+	return HudData.build_hud_data(st)
 
 func _process(delta: float) -> void:
 	if _sky:

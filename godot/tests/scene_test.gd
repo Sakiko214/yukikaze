@@ -115,12 +115,30 @@ func _run_tests() -> void:
 			else:
 				_pass("T4 (combat manager: dummy+pools+synthetic cycle %d/%d/%d)" % [
 					r.get("gun"), r.get("missile"), r.get("flare")])
+	# T5 — P2d：HUD 层消费活值快照；audio bus 存在 + 引擎状态收敛
+	var hud: CanvasLayer = main.get_node_or_null("HudLayer")
+	var audio: Node = main.get_node_or_null("AudioBus")
+	if hud == null or audio == null:
+		_fail("T5", "HudLayer/AudioBus missing (hud=%s audio=%s)" % [str(hud != null), str(audio != null)])
+	else:
+		var snap: Dictionary = main._last_hud
+		if snap.is_empty() or float(snap.get("spd", 0.0)) <= 0.0:
+			_fail("T5", "HUD snapshot not live: spd=%s" % str(snap.get("spd", null)))
+		else:
+			for i in 240:
+				audio.update_engine(1.0 / 60.0, 600.0, true, true, true, false)
+			var es: Dictionary = audio.engine_state()
+			if absf(float(es["freq"]) - 102.0) > 1.0 or absf(float(es["gain"]) - 0.075) > 0.002:
+				_fail("T5", "engine state not converged: %s" % str(es))
+			else:
+				_pass("T5 (HUD live snapshot spd=%d; audio engine freq=%.1f gain=%.3f)" % [
+					int(snap.get("spd", 0)), es["freq"], es["gain"]])
 	# harness false-green guard
-	if results.size() != 4:
+	if results.size() != 5:
 		failures += 1
-		print("FAIL harness: only %d/4 tests recorded: %s" % [results.size(), str(results)])
+		print("FAIL harness: only %d/5 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (4 tests)")
+		print("ALL PASS (5 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)
