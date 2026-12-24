@@ -197,10 +197,10 @@ npx http-server .
 
 ### 已知问题
 
-- 代码中给 `MeshLambertMaterial` 传了 `flatShading: true`，但 Three.js r128 的
-  Lambert 材质不支持该属性，控制台会刷出约 200 条
-  `THREE.MeshLambertMaterial: 'flatShading' is not a property of this material.` 警告。
-  **纯提示性质，不影响画面**——块面感实际由非索引几何 + 逐面法线实现。
+- 历史上给 `MeshLambertMaterial` 传 `flatShading: true` 会刷出约 200 条
+  `THREE.MeshLambertMaterial: 'flatShading' is not a property of this material.` 警告
+  （Three.js r128 的 Lambert 材质不支持该属性）。**已修复**：全部无效传参已移除，
+  控制台不再出现该警告；块面感由非索引几何 + 逐面法线实现，画面不变。
 - `#flamecheck` 是一个开发期调试钩子（URL 带 `flamecheck` 时自动进入 FAF 并
   把一架友军钉在相机前核对尾喷口对位），正常访问不会触发。
 

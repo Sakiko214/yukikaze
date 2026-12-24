@@ -1005,7 +1005,7 @@ function facMats(faction){
     var pal = FAC_PALETTE[faction], m = {};
     for (var k in pal) m[k] = FAC_BASIC[k]
       ? new THREE.MeshBasicMaterial({ color: pal[k], side: THREE.DoubleSide })
-      : new THREE.MeshLambertMaterial({ color: pal[k], flatShading: true, side: THREE.DoubleSide });
+      : new THREE.MeshLambertMaterial({ color: pal[k], side: THREE.DoubleSide });
     FAC_MATS[faction] = m;
   }
   return FAC_MATS[faction];
@@ -1508,8 +1508,8 @@ function createGroundFacility(kind, faction, x, z){
     if (o.isMesh && o.userData.matKey && mats[o.userData.matKey]) o.material = mats[o.userData.matKey];   // 换色：只换材质引用
   });
   var bc = facilityBaseColor(x, z);                    // 底座颜色 = 所在地形颜色（每设施一次性材质，无每帧 new）
-  var mBaseTop = new THREE.MeshLambertMaterial({ color: bc, flatShading: true, side: THREE.DoubleSide });
-  var mBaseSide = new THREE.MeshLambertMaterial({ color: bc.clone().multiplyScalar(0.75), flatShading: true, side: THREE.DoubleSide });
+  var mBaseTop = new THREE.MeshLambertMaterial({ color: bc, side: THREE.DoubleSide });
+  var mBaseSide = new THREE.MeshLambertMaterial({ color: bc.clone().multiplyScalar(0.75), side: THREE.DoubleSide });
   g.traverse(function(o){
     if (!o.isMesh) return;
     if (o.userData.matKey === 'baseTop') o.material = mBaseTop;
@@ -1591,14 +1591,14 @@ var fafAirfield = null, afRadar = null;
 function createFafAirfield(){
   var root = new THREE.Group();
   root.name = 'fafAirfield';
-  /* 材质：Lambert flatShading + 灯点/玻璃 Basic；无纯黑/透明线框/BackSide 黑壳 */
+  /* 材质：Lambert（块面感由非索引几何+逐面法线实现）+ 灯点/玻璃 Basic；无纯黑/透明线框/BackSide 黑壳 */
   var M = {};
   var lamCols = { asphalt: 0x2f3740, asphaltLight: 0x3c4652, concrete: 0x535d68, concreteLight: 0x6c7783,
     white: 0xd8e0e6, yellow: 0xd6a243, hangarA: 0x4b5564, hangarB: 0x56526b, hangarC: 0x4c5c56,
     roof: 0x3a434e, doorDark: 0x222932, towerBase: 0x4f5966, towerShaft: 0x606c7b, towerLight: 0x7d8998,
     glass: 0x1b384a, metal: 0x707b87 };
   var basCols = { glassGlow: 0x3c86a3, cyan: 0x67d8cc, amber: 0xd89a43, red: 0xd94b55 };
-  for (var mk in lamCols) M[mk] = new THREE.MeshLambertMaterial({ color: lamCols[mk], flatShading: true, side: THREE.DoubleSide });
+  for (var mk in lamCols) M[mk] = new THREE.MeshLambertMaterial({ color: lamCols[mk], side: THREE.DoubleSide });
   for (mk in basCols) M[mk] = new THREE.MeshBasicMaterial({ color: basCols[mk], side: THREE.DoubleSide });
   ['white', 'yellow', 'cyan', 'amber', 'red'].forEach(function(k2){   // 地面标线/灯点：深度偏置，防高空 Z-fighting
     M[k2].polygonOffset = true; M[k2].polygonOffsetFactor = -1; M[k2].polygonOffsetUnits = -2;
@@ -2454,9 +2454,8 @@ function M(hex, side) {
   const key = hex + '|' + s;
   if (!MAT_CACHE.has(key)) {
     const m = new THREE.MeshLambertMaterial({ color: hex, side: s });
-    /* r128 的 Lambert 没有 flatShading 字段；这里保留该意图，
-       真正的平面着色由 finish() 的 toNonIndexed + computeVertexNormals 烘焙。 */
-    m.flatShading = true;
+    /* r128 的 Lambert 不支持 flatShading 属性（构造参数会告警并被丢弃）；
+       平面着色由 finish() 的 toNonIndexed + computeVertexNormals 烘焙。 */
     MAT_CACHE.set(key, m);
   }
   return MAT_CACHE.get(key);
@@ -3126,7 +3125,6 @@ function M(hex, side) {
   const key = hex + '|' + s;
   if (!MAT_CACHE.has(key)) {
     const m = new THREE.MeshLambertMaterial({ color: hex, side: s });
-    m.flatShading = true;
     MAT_CACHE.set(key, m);
   }
   return MAT_CACHE.get(key);
@@ -4041,7 +4039,7 @@ function createSpecialJam(){
   const mats = Object.fromEntries(Object.entries(palette).map(([name, color]) => {
     const col = new THREE.Color(color);
     if (basicNames.has(name)) return [name, new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide })];
-    const mat = new THREE.MeshLambertMaterial({ color: col, flatShading: true, side: THREE.DoubleSide });
+    const mat = new THREE.MeshLambertMaterial({ color: col, side: THREE.DoubleSide });
     if (name.startsWith('iron') || name.startsWith('radar')) mat.emissive = new THREE.Color(color).multiplyScalar(0.14);
     return [name, mat];
   }));
@@ -5230,14 +5228,14 @@ function createSciFiAWACS(){
   var g = new THREE.Group();
   g.name = 'awacsGroup';
   var M = {
-    hull:   new THREE.MeshLambertMaterial({ color: PAL.hull, flatShading: true }),
-    hull2:  new THREE.MeshLambertMaterial({ color: PAL.hull2, flatShading: true }),
-    belly:  new THREE.MeshLambertMaterial({ color: PAL.belly, flatShading: true }),
-    radome: new THREE.MeshLambertMaterial({ color: PAL.radome, flatShading: true }),
-    dark:   new THREE.MeshLambertMaterial({ color: PAL.dark, flatShading: true }),
-    teal:   new THREE.MeshLambertMaterial({ color: PAL.teal, flatShading: true }),
-    amber:  new THREE.MeshLambertMaterial({ color: PAL.amber, flatShading: true }),
-    engIn:  new THREE.MeshLambertMaterial({ color: PAL.engIn, flatShading: true }),
+    hull:   new THREE.MeshLambertMaterial({ color: PAL.hull }),
+    hull2:  new THREE.MeshLambertMaterial({ color: PAL.hull2 }),
+    belly:  new THREE.MeshLambertMaterial({ color: PAL.belly }),
+    radome: new THREE.MeshLambertMaterial({ color: PAL.radome }),
+    dark:   new THREE.MeshLambertMaterial({ color: PAL.dark }),
+    teal:   new THREE.MeshLambertMaterial({ color: PAL.teal }),
+    amber:  new THREE.MeshLambertMaterial({ color: PAL.amber }),
+    engIn:  new THREE.MeshLambertMaterial({ color: PAL.engIn }),
     glowT:  new THREE.MeshBasicMaterial({ color: 0x7fe8e0 }),
     glowA:  new THREE.MeshBasicMaterial({ color: 0xffcf6a }),
     glowR:  new THREE.MeshBasicMaterial({ color: 0xff8a55 })
@@ -5551,15 +5549,15 @@ function createBansheeVisual(){
   var DEG = Math.PI / 180;
   var ENVELOPE = { minX: -90, maxX: 90, minY: -15, maxY: 35, minZ: -65, maxZ: 65 };
   const MATS = {
-    hullDark:  new THREE.MeshLambertMaterial({ color: 0x2b343b, flatShading: true }),
-    hullMid:   new THREE.MeshLambertMaterial({ color: 0x3f4a52, flatShading: true }),
-    hullLight: new THREE.MeshLambertMaterial({ color: 0x55636d, flatShading: true }),
-    panel:     new THREE.MeshLambertMaterial({ color: 0x414d55, flatShading: true }),
-    deck:      new THREE.MeshLambertMaterial({ color: 0x49555d, flatShading: true }),
-    deckLower: new THREE.MeshLambertMaterial({ color: 0x333d44, flatShading: true }),
-    deckEdge:  new THREE.MeshLambertMaterial({ color: 0x6f7c84, flatShading: true }),
-    metal:     new THREE.MeshLambertMaterial({ color: 0x1e262c, flatShading: true }),
-    glass:     new THREE.MeshLambertMaterial({ color: 0x122329, emissive: 0x0a1a20, flatShading: true })
+    hullDark:  new THREE.MeshLambertMaterial({ color: 0x2b343b }),
+    hullMid:   new THREE.MeshLambertMaterial({ color: 0x3f4a52 }),
+    hullLight: new THREE.MeshLambertMaterial({ color: 0x55636d }),
+    panel:     new THREE.MeshLambertMaterial({ color: 0x414d55 }),
+    deck:      new THREE.MeshLambertMaterial({ color: 0x49555d }),
+    deckLower: new THREE.MeshLambertMaterial({ color: 0x333d44 }),
+    deckEdge:  new THREE.MeshLambertMaterial({ color: 0x6f7c84 }),
+    metal:     new THREE.MeshLambertMaterial({ color: 0x1e262c }),
+    glass:     new THREE.MeshLambertMaterial({ color: 0x122329, emissive: 0x0a1a20 })
   };
   const LIGHT_MATS = {
     warm: new THREE.MeshBasicMaterial({ color: 0xffa45c }),
