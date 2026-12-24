@@ -1,0 +1,8 @@
+# Godot 4 cache / generated artifacts
+.godot/
+
+# Export output
+export/
+
+# Compiled translation binaries
+*.translation
