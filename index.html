@@ -421,29 +421,6 @@ function geoFromPos(p){
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 3));
   return g;
 }
-function mirrorPos(p){
-  var out = new Array(p.length), i;
-  for (i = 0; i < p.length; i += 3){ out[i] = -p[i]; out[i+1] = p[i+1]; out[i+2] = p[i+2]; }
-  return out;
-}
-function rotYPos(p, a){
-  var c = Math.cos(a), s = Math.sin(a), out = new Array(p.length), i, x, z;
-  for (i = 0; i < p.length; i += 3){ x = p[i]; z = p[i+2]; out[i] = x * c + z * s; out[i+1] = p[i+1]; out[i+2] = -x * s + z * c; }
-  return out;
-}
-function transPos(p, dx, dy, dz){
-  var out = new Array(p.length), i;
-  for (i = 0; i < p.length; i += 3){ out[i] = p[i] + dx; out[i+1] = p[i+1] + dy; out[i+2] = p[i+2] + dz; }
-  return out;
-}
-function hexRing(cx, cy, cz, r, a0){
-  var pts = [], k;
-  for (k = 0; k < 6; k++){
-    var a = (a0 || 0) + k / 6 * TAU;
-    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, cz]);
-  }
-  return pts;
-}
 /* 六边形截面放样：stations [{z,w,top,bot}] → 首尾自动封盖 */
 function loftSolid(st, opt){
   opt = opt || {};
@@ -485,15 +462,6 @@ function warpedBox(c){
   quad(out, c.tLEt, c.tTEt, c.tTEb, c.tLEb);      // 翼尖
   return out;
 }
-function ringSegs(arr, cx, cy, cz, rx, ry, n){
-  var k;
-  for (k = 0; k < n; k++){
-    var a1 = k / n * TAU, a2 = (k + 1) / n * TAU;
-    arr.push(cx + Math.cos(a1) * rx, cy + Math.sin(a1) * ry, cz,
-             cx + Math.cos(a2) * rx, cy + Math.sin(a2) * ry, cz);
-  }
-}
-function seg(arr, a, b){ arr.push(a[0], a[1], a[2], b[0], b[1], b[2]); }
 function segDist2(ax, ay, az, bx, by, bz, px, py, pz){
   var abx = bx - ax, aby = by - ay, abz = bz - az;
   var apx = px - ax, apy = py - ay, apz = pz - az;
@@ -2005,140 +1973,8 @@ function updateFacBullets(dt){                          // 设施防空弹（对
   if (facBullets.length > FAC_BULLET_MAX) facBullets.splice(0, facBullets.length - FAC_BULLET_MAX);
 }
 
-/* ---------------- 玩家机：FFR-31MR/D SUPER SYLPH（紫色涂装，机头 -Z） ----------------
-   移植自 super_sylph_preview：紫/藏青上表面 + 浅紫机腹 + 白翼尖 + 青绿背纹
-   + 黑雷达罩 + 长纵列座舱盖 + 小鸭翼 + 梯形进气道 + 并排双发锯齿喷口
-   + 双外倾垂尾 + 中央尾脊 + 腹鳍 + 翼尖挂架导弹 + 机腹纺锤侦察吊舱 */
 var P_SCALE = 6;                                     // 模型 → 世界 ×6（与敌机同尺度）
 
-/* ---- 几何工具（非索引 + 面法线 = 块面明暗） ---- */
-function finishGeo(geo){
-  if (geo.index) geo = geo.toNonIndexed();
-  geo.computeVertexNormals();
-  return geo;
-}
-function slabGeo(pts, depth){
-  var s = new THREE.Shape();
-  for (var i = 0; i < pts.length; i++){
-    if (i === 0) s.moveTo(pts[i][0], pts[i][1]); else s.lineTo(pts[i][0], pts[i][1]);
-  }
-  return new THREE.ExtrudeGeometry(s, { depth: depth, bevelEnabled: false, curveSegments: 1 });
-}
-function slabYZ(pts, depth){
-  var g = slabGeo(pts, depth);
-  g.rotateY(-Math.PI / 2);
-  g.translate(depth / 2, 0, 0);
-  return finishGeo(g);
-}
-function slabXZ(pts, depth){
-  var g = slabGeo(pts, depth);
-  g.rotateX(Math.PI / 2);
-  g.translate(0, depth / 2, 0);
-  return finishGeo(g);
-}
-function mirrorX(pts){
-  return pts.map(function (p){ return [-p[0], p[1]]; });
-}
-function sec8(z, hw, topY, chineY, botY, round){
-  var tx = hw * (round || 0.55), bx = hw * 0.5;
-  return { z: z, pts: [
-    [0, topY],
-    [ tx, topY + (chineY - topY) * 0.5],
-    [ hw, chineY],
-    [ bx, chineY + (botY - chineY) * 0.55],
-    [0, botY],
-    [-bx, chineY + (botY - chineY) * 0.55],
-    [-hw, chineY],
-    [-tx, topY + (chineY - topY) * 0.5]
-  ] };
-}
-function upperSec(z, hw, topY, chineY, round){
-  var tx = hw * (round || 0.55);
-  return { z: z, pts: [[0, topY], [tx, topY + (chineY - topY) * 0.5], [hw, chineY], [-hw, chineY], [-tx, topY + (chineY - topY) * 0.5]] };
-}
-function lowerSec(z, hw, chineY, botY){
-  var bx = hw * 0.5;
-  return { z: z, pts: [[hw, chineY], [bx, chineY + (botY - chineY) * 0.55], [0, botY], [-bx, chineY + (botY - chineY) * 0.55], [-hw, chineY]] };
-}
-/* 放样：机头 -Z → 机尾 +Z（玩家约定，与 playerForward=-Z 一致） */
-function loftNZ(sections){
-  var pos = [], i, j, j2, A, B;
-  function v(p, z){ return [p[0], p[1], z]; }
-  function tri(a, b, c){ pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); }
-  for (i = 0; i < sections.length - 1; i++){
-    A = sections[i]; B = sections[i + 1];
-    for (j = 0; j < A.pts.length; j++){
-      j2 = (j + 1) % A.pts.length;
-      var a0 = v(A.pts[j], A.z), a1 = v(A.pts[j2], A.z);
-      var b0 = v(B.pts[j], B.z), b1 = v(B.pts[j2], B.z);
-      tri(a1, a0, b1);
-      tri(b1, a0, b0);
-    }
-  }
-  var F = sections[0], T = sections[sections.length - 1];
-  function centroid(sec){
-    var x = 0, y = 0;
-    for (var k = 0; k < sec.pts.length; k++){ x += sec.pts[k][0]; y += sec.pts[k][1]; }
-    return [x / sec.pts.length, y / sec.pts.length, sec.z];
-  }
-  var fc = centroid(F), tc = centroid(T);
-  for (j = 0; j < F.pts.length; j++){
-    j2 = (j + 1) % F.pts.length;
-    tri(fc, v(F.pts[j], F.z), v(F.pts[j2], F.z));
-    tri(tc, v(T.pts[j2], T.z), v(T.pts[j], T.z));
-  }
-  var g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return finishGeo(g);
-}
-/* 放样：机头 +Z → 机尾 -Z（FAF 友军约定，与 lookAt +Z 一致） */
-function loftPZ(sections){
-  var pos = [], i, j, j2, A, B;
-  function v(p, z){ return [p[0], p[1], z]; }
-  function tri(a, b, c){ pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); }
-  for (i = 0; i < sections.length - 1; i++){
-    A = sections[i]; B = sections[i + 1];
-    for (j = 0; j < A.pts.length; j++){
-      j2 = (j + 1) % A.pts.length;
-      var a0 = v(A.pts[j], A.z), a1 = v(A.pts[j2], A.z);
-      var b0 = v(B.pts[j], B.z), b1 = v(B.pts[j2], B.z);
-      tri(a0, a1, b1);
-      tri(a0, b1, b0);
-    }
-  }
-  var F = sections[0], T = sections[sections.length - 1];
-  function centroid(sec){
-    var x = 0, y = 0;
-    for (var k = 0; k < sec.pts.length; k++){ x += sec.pts[k][0]; y += sec.pts[k][1]; }
-    return [x / sec.pts.length, y / sec.pts.length, sec.z];
-  }
-  var fc = centroid(F), tc = centroid(T);
-  for (j = 0; j < F.pts.length; j++){
-    j2 = (j + 1) % F.pts.length;
-    tri(fc, v(F.pts[j2], F.z), v(F.pts[j], F.z));
-    tri(tc, v(T.pts[j], T.z), v(T.pts[j2], T.z));
-  }
-  var g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return finishGeo(g);
-}
-function halfEgg(profile, stretchZ){
-  var pts = [];
-  for (var i = 0; i < profile.length; i++) pts.push(new THREE.Vector2(profile[i][0], profile[i][1]));
-  var g = new THREE.LatheGeometry(pts, 10);
-  g.scale(1, 1, stretchZ);
-  return finishGeo(g);
-}
-function crystalG(sx, sy, sz){
-  var g = new THREE.OctahedronGeometry(1, 0);
-  g.scale(sx, sy, sz);
-  return finishGeo(g);
-}
-function addEdgesTo(mesh, thresh, mat){
-  var el = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, thresh || 28), mat || MATS.panelLine);
-  el.name = 'model_edge_lines';                            // 机体描边（非翼尖尾迹）
-  mesh.add(el);
-}
 /* 组级尺寸边界：Box3 超界或含 NaN → 整组按比例缩回（NaN 顶点先归零） */
 function normalizeGroup(grp, maxX, maxY, maxZ){
   maxX = maxX || 5; maxY = maxY || 2.2; maxZ = maxZ || 6;
@@ -2163,270 +1999,6 @@ function normalizeGroup(grp, maxX, maxY, maxZ){
   );
   if (s < 1 || bad) grp.scale.setScalar(s);
   return grp;
-}
-
-/* ---- 玩家机 SUPER SYLPH（紫） ---- */
-function createSylph(){
-  var g = new THREE.Group();
-  var upper = MATS.sylphUp, belly = MATS.sylphLo, whiteM = MATS.sylphWhite;
-  var pod = MATS.sylphPod, darkM = MATS.sylphDark, intake = MATS.sylphInt;
-  var teal = MATS.sylphTeal, nacelle = MATS.sylphNac, nozzle = MATS.sylphNoz;
-  var canopy = MATS.sylphCan;
-
-  /* 机身：上/下两半放样，以棱线分色 */
-  var F = [
-    [-4.0, 0.11, 0.15,  0.00, -0.08],
-    [-3.2, 0.20, 0.25, -0.01, -0.14],
-    [-2.4, 0.23, 0.32, -0.02, -0.17],
-    [-1.7, 0.33, 0.38, -0.03, -0.24],
-    [-0.4, 0.62, 0.44, -0.05, -0.33],
-    [ 0.8, 0.78, 0.45, -0.07, -0.38],
-    [ 2.0, 0.82, 0.44, -0.07, -0.39],
-    [ 3.2, 0.76, 0.39, -0.06, -0.35],
-    [ 4.3, 0.62, 0.31, -0.04, -0.28]
-  ];
-  var up = [], lo = [];
-  for (var i = 0; i < F.length; i++){
-    up.push(upperSec(F[i][0], F[i][1], F[i][2], F[i][3], 0.55));
-    lo.push(lowerSec(F[i][0], F[i][1], F[i][3], F[i][4]));
-  }
-  var fusU = new THREE.Mesh(loftNZ(up), upper);
-  g.add(fusU);
-  addEdgesTo(fusU, 30, MATS.panelLine);
-  g.add(new THREE.Mesh(loftNZ(lo), belly));
-
-  /* 黑色细长导航锥 + 空速管 */
-  var nose = [
-    sec8(-5.40, 0.011, 0.045,  0.00, -0.022),
-    sec8(-4.85, 0.065, 0.11,   0.00, -0.060),
-    sec8(-3.95, 0.115, 0.165,  0.00, -0.095)
-  ];
-  g.add(new THREE.Mesh(loftNZ(nose), darkM));
-  var pitot = new THREE.Mesh(finishGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.10, 6)), darkM);
-  pitot.geometry.rotateX(Math.PI / 2);
-  pitot.position.set(0, 0.015, -5.45);
-  g.add(pitot);
-
-  /* 长纵列双座气泡座舱盖 */
-  var cp = new THREE.Mesh(halfEgg([[0.20, 0.06], [0.19, 0.13], [0.17, 0.19], [0.14, 0.25], [0.09, 0.28], [0.0, 0.30]], 3.8), canopy);
-  cp.position.set(0, 0.17, -2.35);
-  g.add(cp);
-
-  /* 青绿背纹 */
-  var st = [[-0.9, 0.417], [0.3, 0.446], [1.4, 0.445], [2.6, 0.415], [2.9, 0.403]];
-  var sts = [];
-  for (i = 0; i < st.length; i++){
-    var ty = st[i][1];
-    sts.push({ z: st[i][0], pts: [[-0.055, ty + 0.02], [0.055, ty + 0.02], [0.055, ty - 0.03], [-0.055, ty - 0.03]] });
-  }
-  g.add(new THREE.Mesh(loftNZ(sts), teal));
-
-  /* 小后掠三角鸭翼 */
-  var canP = [[0.26, -1.15], [1.25, -0.52], [1.25, -0.34], [0.26, -0.67]];
-  var cr = new THREE.Mesh(slabXZ(canP, 0.06), upper);
-  cr.position.y = 0.17; g.add(cr);
-  var cl = new THREE.Mesh(slabXZ(mirrorX(canP), 0.06), upper);
-  cl.position.y = 0.17; g.add(cl);
-
-  /* 两侧直角梯形截面进气道 */
-  var inSec1 = { z: -1.15, pts: [[0.36, -0.05], [0.60, -0.05], [0.60, -0.26], [0.22, -0.26]] };
-  var inSec2 = { z:  4.20, pts: [[0.54, -0.06], [0.88, -0.06], [0.88, -0.28], [0.36, -0.28]] };
-  g.add(new THREE.Mesh(loftNZ([inSec1, inSec2]), intake));
-  g.add(new THREE.Mesh(loftNZ([
-    { z: inSec1.z, pts: mirrorX(inSec1.pts).reverse() },
-    { z: inSec2.z, pts: mirrorX(inSec2.pts).reverse() }
-  ]), intake));
-  var inGeo = new THREE.CircleGeometry(0.09, 10);
-  inGeo.rotateY(Math.PI);
-  for (var s = -1; s <= 1; s += 2){
-    var inlet = new THREE.Mesh(inGeo, darkM);
-    inlet.position.set(s * 0.445, -0.155, -1.151);
-    g.add(inlet);
-  }
-
-  /* 后掠主翼 + 翼尖挂架小导弹 */
-  var wWing = [[0.62, -0.15], [3.85, 2.70], [3.85, 3.38], [0.62, 3.10]];
-  var pyP  = [[3.62, 2.80], [3.82, 2.80], [3.82, 3.30], [3.62, 3.30]];
-  var misGeo = finishGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.85, 6));
-  misGeo.rotateX(Math.PI / 2);
-  var coneGeo = finishGeo(new THREE.CylinderGeometry(0.0, 0.045, 0.18, 6));
-  coneGeo.rotateX(-Math.PI / 2);
-  for (s = -1; s <= 1; s += 2){
-    var m1 = new THREE.Mesh(slabXZ(s > 0 ? wWing : mirrorX(wWing), 0.09), upper);
-    m1.position.y = -0.02; g.add(m1);
-    var pyl = new THREE.Mesh(slabXZ(s > 0 ? pyP : mirrorX(pyP), 0.05), whiteM);
-    pyl.position.y = -0.09; g.add(pyl);
-    var mis = new THREE.Mesh(misGeo, whiteM);
-    mis.position.set(s * 3.72, -0.16, 3.10); g.add(mis);
-    var tc = new THREE.Mesh(coneGeo, whiteM);
-    tc.position.set(s * 3.72, -0.16, 2.59); g.add(tc);
-  }
-
-  /* 并排双发 + 锯齿喷口 */
-  var nacGeo = finishGeo(new THREE.CylinderGeometry(0.30, 0.33, 1.5, 10));
-  nacGeo.rotateX(Math.PI / 2);
-  var nozGeo = finishGeo(new THREE.CylinderGeometry(0.27, 0.31, 0.26, 10, 1, true));
-  nozGeo.rotateX(Math.PI / 2);
-  var sawPos = [];
-  for (var k = 0; k < 8; k++){
-    var a0 = k / 8 * TAU, a1 = (k + 1) / 8 * TAU, am = (a0 + a1) / 2;
-    var x0 = Math.cos(a0) * 0.31, y0 = Math.sin(a0) * 0.31;
-    var x1 = Math.cos(a1) * 0.31, y1 = Math.sin(a1) * 0.31;
-    var xm = Math.cos(am) * 0.31, ym = Math.sin(am) * 0.31;
-    sawPos.push(x1, y1, 4.38, x0, y0, 4.38, xm, ym, 4.50);
-  }
-  var sawGeo = new THREE.BufferGeometry();
-  sawGeo.setAttribute('position', new THREE.Float32BufferAttribute(sawPos, 3));
-  finishGeo(sawGeo);
-  for (s = -1; s <= 1; s += 2){
-    var nac = new THREE.Mesh(nacGeo, nacelle);
-    nac.position.set(s * 0.52, -0.06, 3.55); g.add(nac);
-    var noz = new THREE.Mesh(nozGeo, nozzle);
-    noz.position.set(s * 0.52, -0.06, 4.25); g.add(noz);
-    var saw = new THREE.Mesh(sawGeo, nozzle);
-    saw.position.set(s * 0.52, -0.06, 0); g.add(saw);
-  }
-
-  /* 双外倾尾翼 + 中央尾脊 + 小腹鳍 */
-  var finP = [[2.20, 0], [3.15, 0.90], [3.90, 0.90], [4.35, 0]];
-  var fr = new THREE.Mesh(slabYZ(finP, 0.08), upper);
-  fr.position.set(0.80, 0.10, 0); fr.rotation.z = -0.48; g.add(fr);
-  var fl = new THREE.Mesh(slabYZ(finP, 0.08), upper);
-  fl.position.set(-0.80, 0.10, 0); fl.rotation.z = 0.48; g.add(fl);
-  var spP = [[2.80, 0], [3.45, 0.42], [3.95, 0.42], [4.15, 0]];
-  var sp = new THREE.Mesh(slabYZ(spP, 0.06), upper);
-  sp.position.set(0, 0.32, 0); g.add(sp);
-  var vP = [[3.00, 0], [3.60, -0.42], [4.05, -0.42], [4.20, 0]];
-  var v1 = new THREE.Mesh(slabYZ(vP, 0.05), upper);
-  v1.position.set(0.55, -0.36, 0); v1.rotation.z = 0.32; g.add(v1);
-  var v2 = new THREE.Mesh(slabYZ(vP, 0.05), upper);
-  v2.position.set(-0.55, -0.36, 0); v2.rotation.z = -0.32; g.add(v2);
-
-  /* 翼根前缘白色圆盘传感器 */
-  var sGeo = new THREE.SphereGeometry(0.09, 8, 6);
-  sGeo.scale(0.7, 0.5, 1.5);
-  for (s = -1; s <= 1; s += 2){
-    var sn = new THREE.Mesh(sGeo, whiteM);
-    sn.position.set(s * 0.40, 0.17, 0.55);
-    g.add(sn);
-  }
-
-  /* 机腹中央纺锤侦察吊舱 */
-  var podProf = [[0.0, 0.0], [0.15, 0.25], [0.24, 0.60], [0.28, 1.05], [0.26, 1.50], [0.20, 1.90], [0.10, 2.20], [0.0, 2.35]];
-  var podGeo = new THREE.LatheGeometry(podProf.map(function (p){ return new THREE.Vector2(p[0], p[1]); }), 10);
-  podGeo.rotateX(Math.PI / 2);
-  var podMesh = new THREE.Mesh(finishGeo(podGeo), pod);
-  podMesh.position.set(0, -0.50, -1.2);
-  g.add(podMesh);
-  return g;
-}
-
-/* ---- FAF 友军 A：雪风型（冷灰蓝，机头 +Z） ---- */
-function createYukikaze(){
-  var g = new THREE.Group();
-  var body = MATS.fafBody, wing = MATS.fafWing, finM = MATS.fafFin;
-  var canopy = MATS.fafCan, nozzle = MATS.fafNoz, dark = MATS.fafDark;
-  var secs = [
-    sec8( 7.3, 0.02, 0.18,  0.05, -0.05),
-    sec8( 5.8, 0.42, 0.42,  0.02, -0.28),
-    sec8( 3.8, 0.85, 0.62,  0.00, -0.42),
-    sec8( 1.2, 1.30, 0.78, -0.05, -0.52),
-    sec8(-1.6, 1.62, 0.85, -0.10, -0.58),
-    sec8(-4.4, 1.45, 0.78, -0.12, -0.55),
-    sec8(-6.4, 1.25, 0.66, -0.08, -0.46),
-    sec8(-7.4, 0.95, 0.55, -0.02, -0.38)
-  ];
-  var fus = new THREE.Mesh(loftPZ(secs), body);
-  g.add(fus);
-  addEdgesTo(fus, 26, MATS.panelLine);
-  var can = new THREE.Mesh(halfEgg([[0.54, 0.26], [0.50, 0.42], [0.42, 0.54], [0.32, 0.68], [0.18, 0.80], [0.0, 0.84]], 2.2), canopy);
-  can.position.set(0, 0, 3.3);
-  g.add(can);
-  var pitot = new THREE.Mesh(finishGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 6)), dark);
-  pitot.geometry.rotateX(Math.PI / 2);
-  pitot.position.set(0, 0.18, 7.7);
-  g.add(pitot);
-  var wingPts = [[0.55, 2.9], [5.3, -3.0], [5.3, -4.6], [2.6, -4.9], [0.55, -3.6]];
-  var wr = new THREE.Mesh(slabXZ(wingPts, 0.13), wing);
-  wr.position.y = -0.06; wr.rotation.z = 0.035;
-  g.add(wr); addEdgesTo(wr, 22, MATS.panelLine);
-  var wl = new THREE.Mesh(slabXZ(mirrorX(wingPts), 0.13), wing);
-  wl.position.y = -0.06; wl.rotation.z = -0.035;
-  g.add(wl); addEdgesTo(wl, 22, MATS.panelLine);
-  var finPts = [[0, 0], [-1.8, 1.55], [-2.55, 1.55], [-2.65, 0]];
-  var fr = new THREE.Mesh(slabYZ(finPts, 0.10), finM);
-  fr.position.set(1.15, 0.25, -3.5); fr.rotation.z = -0.42;
-  g.add(fr);
-  var fl = new THREE.Mesh(slabYZ(finPts, 0.10), finM);
-  fl.position.set(-1.15, 0.25, -3.5); fl.rotation.z = 0.42;
-  g.add(fl);
-  var vp = [[0, 0], [-0.8, -0.62], [-1.4, -0.62], [-1.5, 0]];
-  var v1 = new THREE.Mesh(slabYZ(vp, 0.07), finM);
-  v1.position.set(0.78, -0.42, -4.6); v1.rotation.z = 0.35;
-  g.add(v1);
-  var v2 = new THREE.Mesh(slabYZ(vp, 0.07), finM);
-  v2.position.set(-0.78, -0.42, -4.6); v2.rotation.z = -0.35;
-  g.add(v2);
-  var nzGeo = finishGeo(new THREE.CylinderGeometry(0.36, 0.46, 1.4, 10, 1, true));
-  nzGeo.rotateX(Math.PI / 2);
-  var glowGeo = new THREE.CircleGeometry(0.34, 10);
-  glowGeo.rotateY(Math.PI);
-  for (var s = -1; s <= 1; s += 2){
-    var nz = new THREE.Mesh(nzGeo, nozzle);
-    nz.position.set(s * 0.58, 0.02, -7.2);
-    g.add(nz);
-    var gl = new THREE.Mesh(glowGeo, MATS.fafGlow);
-    gl.position.set(s * 0.58, 0.02, -7.75);
-    g.add(gl);
-  }
-  return g;
-}
-
-/* ---- FAF 友军 B：常规布局翼伴（冷灰蓝+暗军绿，机头 +Z） ---- */
-function createFafBlue(){
-  var g = new THREE.Group();
-  var body = MATS.fafBody, wing = MATS.fafWing2, tail = MATS.fafTail;
-  var canopy = MATS.fafCan, nozzle = MATS.fafNoz;
-  var secs = [
-    sec8( 7.0, 0.03, 0.15,  0.02, -0.06, 0.75),
-    sec8( 5.4, 0.35, 0.42,  0.00, -0.30, 0.75),
-    sec8( 3.4, 0.72, 0.62, -0.02, -0.44, 0.75),
-    sec8( 0.8, 1.00, 0.76, -0.06, -0.54, 0.75),
-    sec8(-2.0, 1.08, 0.80, -0.08, -0.56, 0.75),
-    sec8(-4.8, 0.92, 0.70, -0.08, -0.50, 0.75),
-    sec8(-6.9, 0.58, 0.55, -0.04, -0.40, 0.75)
-  ];
-  g.add(new THREE.Mesh(loftPZ(secs), body));
-  var can = new THREE.Mesh(halfEgg([[0.50, 0.28], [0.46, 0.44], [0.38, 0.56], [0.28, 0.70], [0.15, 0.80], [0.0, 0.84]], 2.3), canopy);
-  can.position.set(0, 0, 3.0);
-  g.add(can);
-  var wp = [[0.4, 1.6], [4.6, -2.7], [4.6, -3.9], [0.4, -2.6]];
-  var wr = new THREE.Mesh(slabXZ(wp, 0.11), wing);
-  wr.position.y = -0.05; wr.rotation.z = 0.05;
-  g.add(wr);
-  var wl = new THREE.Mesh(slabXZ(mirrorX(wp), 0.11), wing);
-  wl.position.y = -0.05; wl.rotation.z = -0.05;
-  g.add(wl);
-  var tp = [[0.35, -5.0], [2.4, -6.3], [2.4, -6.9], [0.35, -6.1]];
-  var tr = new THREE.Mesh(slabXZ(tp, 0.08), tail);
-  g.add(tr);
-  var tl = new THREE.Mesh(slabXZ(mirrorX(tp), 0.08), tail);
-  g.add(tl);
-  var fp = [[0, 0], [-1.5, 1.6], [-2.2, 1.6], [-2.3, 0]];
-  var f1 = new THREE.Mesh(slabYZ(fp, 0.09), tail);
-  f1.position.set(0, 0.5, -4.6);
-  g.add(f1);
-  var nzGeo = finishGeo(new THREE.CylinderGeometry(0.40, 0.46, 1.2, 10, 1, true));
-  nzGeo.rotateX(Math.PI / 2);
-  var nz = new THREE.Mesh(nzGeo, nozzle);
-  nz.position.set(0, 0.0, -7.3);
-  g.add(nz);
-  var glowGeo = new THREE.CircleGeometry(0.36, 10);
-  glowGeo.rotateY(Math.PI);
-  var gl = new THREE.Mesh(glowGeo, MATS.fafGlow2);
-  gl.position.set(0, 0.0, -7.85);
-  g.add(gl);
-  return g;
 }
 
 /* ---------------- 参考机模：OVA 版 Super Sylph（来自 plane_preview.html） ----------------
@@ -4453,362 +4025,6 @@ function createSpecialJam(){
   return model;
 }
 
-/* ---------------- 备用机模（preview13-variant2.html 移植）：NORMAL SYLP advanced ----------------
-   机头 -Z（与 FAF/雪风一致）；窄身（narrow 3/5）、压低一体座舱罩、三角上反鸭翼、
-   后掠切角主翼+水平尾翼+外倾垂尾、双发切角翼根短舱与内收尾口、中线双窗吊舱、背脊导轨。
-   当前未启用（FAF 统一使用 createNormalSylph），保留备用。 */
-function createSylphAdvanced(){
-  const V = (x,y,z) => new THREE.Vector3(x,y,z);
-  const {clamp,lerp} = THREE.MathUtils;
-  const narrow = 3/5, canopyHeight = 2/3;
-  const inwardX = x => x*narrow;
-  const model = new THREE.Group();
-  model.name = 'sylph_advanced';
-  const palette = {
-    deck:0x858b96,ridge:0x9ca1aa,flank:0x6a717d,slate:0x545d69,
-    belly:0x747d88,chin:0x868e99,edge:0xa2a8b0,nose:0x4a515c,
-    glass:0x283944,glassSide:0x3b505e,glassLight:0x617784,frame:0x424b56,
-    rail:0x5e6773,railTop:0x9ba2ab,seam:0x59616e,panel:0x9097a2,
-    lip:0x68717d,cavity:0x343d48,depth:0x272e39,metal:0x555c67,
-    warmMetal:0x655b57,accent:0x9e5c55,
-    podShell:0xa9b5bc,podCap:0x8f9da7,podRing:0x616d7b,
-    podGlass:0x314f64,podBlue:0x4d99ba,podGlint:0x9bc2d1
-  };
-  const material = Object.fromEntries(Object.entries(palette).map(([id,hex]) => [
-    id, new THREE.MeshLambertMaterial({ color:new THREE.Color(hex).convertSRGBToLinear() })
-  ]));
-  const next = (i,n) => (i+1)%n;
-  const mean = list => list.reduce((a,b)=>a.add(b),V(0,0,0)).multiplyScalar(1/list.length);
-
-  function part(name) {
-    const buckets = new Map();
-    function tri(a,b,c,color,out) {
-      const n = b.clone().sub(a).cross(c.clone().sub(a));
-      if (n.lengthSq()<1e-14) return;
-      if (out && n.dot(out)<0) [b,c]=[c,b];
-      if (!buckets.has(color)) buckets.set(color,[]);
-      const data = buckets.get(color);
-      for (const p of [a,b,c]) data.push(p.x,p.y,p.z);
-    }
-    function face(list,color,out) {
-      for (let i=1;i<list.length-1;i++) tri(list[0],list[i],list[i+1],color,out);
-    }
-    function finish() {
-      const group = new THREE.Group();
-      group.name = name;
-      model.add(group);
-      for (const [color,data] of buckets) {
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position',new THREE.Float32BufferAttribute(data,3));
-        geometry.computeVertexNormals();
-        const mesh = new THREE.Mesh(geometry,material[color]);
-        mesh.name = `${name} / ${color}`;
-        group.add(mesh);
-      }
-      return group;
-    }
-    return {tri,face,finish};
-  }
-
-  function solid(name,a,b,colors,cap,plan=false) {
-    const p = part(name), center = mean(a.concat(b));
-    let sign = 1;
-    if (plan) {
-      const contour = a.map(v=>new THREE.Vector2(v.x,v.z));
-      sign = THREE.ShapeUtils.isClockWise(contour) ? -1 : 1;
-      for (const [i,j,k] of THREE.ShapeUtils.triangulateShape(contour,[])) {
-        p.tri(a[i],a[j],a[k],colors[0],cap);
-        p.tri(b[i],b[j],b[k],colors[1],cap.clone().negate());
-      }
-    } else {
-      p.face(a,colors[0],cap);
-      p.face(b,colors[1],cap.clone().negate());
-    }
-    for (let i=0;i<a.length;i++) {
-      const j = next(i,a.length), edge = a[j].clone().sub(a[i]);
-      const q = [a[i],a[j],b[j],b[i]];
-      p.face(q,colors[2],plan?V(sign*edge.z,0,-sign*edge.x):mean(q).sub(center));
-    }
-    return p.finish();
-  }
-
-  function strip(p,a,b,shade,reverse=false) {
-    for (let i=0;i<a.length;i++) {
-      const j = next(i,a.length), q = [a[i],a[j],b[j],b[i]];
-      p.face(reverse?q.reverse():q,shade(i));
-    }
-  }
-  function loft(name,rings,shade,front,rear) {
-    const p = part(name);
-    for (let k=0;k<rings.length-1;k++) strip(p,rings[k],rings[k+1],i=>shade(k,i));
-    if (front) p.face(rings[0],front,V(0,0,-1));
-    if (rear) p.face(rings[rings.length-1],rear,V(0,0,1));
-    return p.finish();
-  }
-  function ellipseRing(n,x,y,z,w,u,d=u) {
-    return Array.from({length:n},(_,i)=>{
-      const a = i*2*Math.PI/n, s = Math.sin(a);
-      return V(x+w*Math.cos(a),y+s*(s>=0?u:d),z);
-    });
-  }
-
-  const body = [
-    [-8.12,.014,.020,.014,.015],[-7.78,.205,.070,.120,.105],
-    [-7.20,.345,.117,.210,.186],[-6.55,.488,.173,.289,.262],
-    [-5.80,.628,.210,.366,.375],[-5.00,.793,.230,.422,.460],
-    [-4.22,.905,.240,.472,.500],[-3.37,.980,.242,.478,.520],
-    [-2.48,1.035,.212,.461,.525],[-1.56,1.198,.168,.459,.530],
-    [-.72,1.421,.140,.449,.530],[.38,1.591,.122,.449,.520],
-    [1.58,1.654,.115,.448,.505],[2.88,1.664,.110,.401,.480],
-    [4.18,1.610,.096,.340,.440],[5.47,1.405,.083,.273,.370],
-    [6.52,1.078,.066,.210,.290],[7.23,.751,.055,.141,.195],
-    [7.64,.455,.052,.093,.135],[7.88,.312,.050,.061,.092]
-  ];
-  const section = [
-    [1,.06],[.77,.46],[.43,.83],[0,1],[-.43,.83],[-.77,.46],[-1,.06],
-    [-.95,-.45],[-.78,-1],[0,-1],[.78,-1],[.95,-.45]
-  ];
-  const bodyRings = body.map(([z,w,y,u,d])=>
-    section.map(([a,b])=>V(inwardX(a*w),y+b*(b>=0?u:d),z)));
-  loft('收窄中央机身',bodyRings,(k,i)=>{
-    if (k<2) return i<6?'nose':'slate';
-    return ['flank','deck','ridge','ridge','deck','flank',
-      'slate','belly','belly','chin','belly','slate'][i];
-  },'nose','slate');
-
-  function bodyLine(z,index) {
-    let k = 0;
-    while (k<body.length-2 && z>body[k+1][0]) k++;
-    const a = bodyRings[k][index], b = bodyRings[k+1][index];
-    return a.clone().lerp(b,clamp((z-a.z)/(b.z-a.z),0,1));
-  }
-  function canopy(name,spec) {
-    const rings = spec.map(([z,w,seat,rise])=>
-      ellipseRing(16,0,bodyLine(z,3).y+seat*canopyHeight,z,
-        inwardX(w),rise*canopyHeight,.205));
-    return loft(name,rings,(k,i)=>{
-      if (k===0 || k===rings.length-2 || i===0 || i===7 || i>=8) return 'frame';
-      if (i===3 && k>=2 && k<=4) return 'glassLight';
-      return i===1 || i===6?'glassSide':'glass';
-    },'frame','frame');
-  }
-  canopy('压低的一体式座舱罩',[
-    [-6.21,.043,-.045,.040],[-5.96,.177,-.068,.177],
-    [-5.54,.310,-.090,.354],[-5.05,.388,-.110,.477],
-    [-4.49,.405,-.118,.513],[-3.98,.375,-.110,.426],
-    [-3.49,.295,-.096,.282],[-3.07,.184,-.071,.133],
-    [-2.78,.042,-.048,.045]
-  ]);
-
-  function wing(name,layout,yAt,s,top,lower,edge='flank') {
-    const a = layout.map(([x,z])=>V(s*x,yAt(x,z),z));
-    const b = layout.map(([x,z,t])=>V(s*x,yAt(x,z)-t,z));
-    return solid(name,a,b,[top,lower,edge],V(0,1,0),true);
-  }
-  function fin(name,layout,s,colors) {
-    const a = layout.map(([x,y,z,t])=>V(s*(x-t),y,z));
-    const b = layout.map(([x,y,z,t])=>V(s*(x+t),y,z));
-    return solid(name,a,b,colors,V(-s,0,0));
-  }
-
-  const wingY = (x,z)=>.395-.041*(x-1.25)+.009*(z-2);
-  const mainWing = [
-    [.82,  -0.95, .260],[1.55,  0.35, .245],[3.05,  2.35, .160],
-    [4.32,  2.98, .095],[4.12,  3.52, .082],[3.15,  3.78, .122],
-    [2.15,  4.15, .160],[1.12,  4.55, .240],[.78,   4.30, .255]
-  ];
-  const tailY = (x,z)=>.215 - .014*(x-1.25) + .004*(z-6.0);
-  const tailPlane = [
-    [1.24, 5.15, .130],[2.62, 6.20, .050],[2.45, 6.58, .054],[1.26, 6.90, .120]
-  ];
-  const canardY = (x,z)=>.385 + .105*(x-.65) + .015*(z+2.1);
-  const canard = [
-    [.34, -2.68, .120],[1.72, -2.02, .048],[1.60, -1.66, .054],[.36, -1.68, .110]
-  ];
-
-  const ductSection = [
-    [1,.35],[.65,1],[-.56,1],[-1,.41],
-    [-.93,-.43],[-.61,-1],[.52,-1],[.97,-.48]
-  ];
-  const inletSpec = [1.60,-1.06,-.170,.602,.390,.173,.155];
-  function ductRing(side,[x,z,y,w,h,rake=0,sweep=0]) {
-    return ductSection.map(([u,v])=>
-      V(inwardX(side*x+w*u),y+h*v,z-rake*v+side*sweep*u));
-  }
-  function inletAndNacelle(side) {
-    const spec = [
-      inletSpec,[1.75,-.50,-.185,.706,.480,.099,.084],
-      [1.91,.35,-.222,.748,.553,.043,.040],[1.91,1.57,-.227,.774,.576],
-      [1.92,2.96,-.208,.760,.543],[1.94,4.13,-.193,.727,.486],
-      [1.95,5.42,-.170,.677,.405],[1.95,6.47,-.142,.616,.338],
-      [1.95,7.26,-.125,.521,.282]
-    ];
-    const outer = spec.map(row=>ductRing(side,row));
-    loft('收窄切角翼根短舱',outer,(k,i)=>
-      i===1?'deck':i>=4 && i<=6?'slate':'flank',null,null);
-    const front = [
-      outer[0],ductRing(side,[1.60,-1.015,-.170,.499,.309,.154,.128]),
-      ductRing(side,[1.72,-.576,-.185,.447,.275,.068,.049]),
-      ductRing(side,[1.81,.034,-.200,.379,.220])
-    ];
-    const p = part('进气口唇边与暗凹面');
-    for (let k=0;k<front.length-1;k++) {
-      strip(p,front[k],front[k+1],()=>['lip','cavity','depth'][k],true);
-    }
-    p.face(front[front.length-1],'depth',V(0,0,-1));
-    p.finish();
-    const back = [
-      outer[outer.length-1],ductRing(side,[1.95,7.55,-.126,.492,.248]),
-      ductRing(side,[1.95,7.61,-.126,.385,.173]),
-      ductRing(side,[1.95,7.29,-.126,.340,.147])
-    ];
-    loft('折面尾端与内收尾口',back,(k,i)=>
-      k===0?(i===1?'slate':'metal'):k===1?'lip':'warmMetal',null,'depth');
-  }
-
-  function skinPatch(name,s,shape,yAt,color) {
-    const p = part(name);
-    p.face(shape.map(([x,z])=>V(s*x,yAt(x,z)+.007,z)),color,V(0,1,0));
-    p.finish();
-  }
-  function seam(name,s,path,width,yAt,color) {
-    const p = part(name), rows = [];
-    for (let i=0;i<path.length;i++) {
-      const [x,z] = path[i];
-      const a = path[Math.max(0,i-1)], b = path[Math.min(path.length-1,i+1)];
-      const dx=b[0]-a[0], dz=b[1]-a[1], d=Math.hypot(dx,dz)||1;
-      const u=-dz*width/(2*d), v=dx*width/(2*d);
-      rows.push([
-        V(s*(x+u),yAt(x+u,z+v)+.008,z+v),
-        V(s*(x-u),yAt(x-u,z-v)+.008,z-v)
-      ]);
-    }
-    for (let i=1;i<rows.length;i++) {
-      p.face([rows[i-1][0],rows[i-1][1],rows[i][1],rows[i][0]],color,V(0,1,0));
-    }
-    p.finish();
-  }
-  function dorsalRail(side) {
-    const data = [
-      [-.95,.015,.017],[.25,.058,.067],[1.55,.074,.093],
-      [3.10,.078,.097],[4.45,.071,.074],[5.46,.065,.055],[6.41,.019,.018]
-    ];
-    const rings = data.map(([z,oldW,h])=>{
-      const a = bodyLine(z,3), b = bodyLine(z,side>0?2:4);
-      const c = a.clone().lerp(b,.87), w = inwardX(oldW);
-      return [
-        V(c.x+w,c.y-.062,z),V(c.x+w*.63,c.y+h,z),
-        V(c.x-w*.63,c.y+h+.010,z),V(c.x-w,c.y-.062,z)
-      ];
-    });
-    loft('机背纵向浅导轨',rings,(k,i)=>i===1?'railTop':'rail','rail','rail');
-  }
-
-  for (const s of [-1,1]) {
-    inletAndNacelle(s);
-    dorsalRail(s);
-
-    wing('后掠切角主翼',mainWing,wingY,s,'deck','belly');
-    wing('后掠水平尾翼',tailPlane,tailY,s,'flank','slate');
-    wing('三角上反鸭翼',canard,canardY,s,'deck','flank');
-
-    const tailShift = 1.57*(1-narrow);
-    fin('梯形外倾垂尾',[
-      [1.43,.287,3.23,.164],[1.96,2.63,4.43,.084],
-      [2.05,2.70,4.80,.070],[2.19,2.50,5.20,.081],[1.71,.259,6.58,.117]
-    ].map(([x,y,z,t])=>[x-tailShift,y,z,t]),s,['flank','deck','slate']);
-
-    fin('翼根外侧短腹鳍',[
-      [1.51,-.394,.28,.084],[1.77,-1.120,1.43,.034],
-      [1.87,-1.013,1.85,.039],[1.83,-.426,2.41,.069]
-    ].map(([x,y,z,t])=>[inwardX(x),y,z,inwardX(t)]),s,['slate','flank','slate']);
-
-    skinPatch('主翼末端浅灰区',s,[
-      [3.82,2.98],[4.32,2.98],[4.12,3.52],[3.68,3.50]
-    ],wingY,'edge');
-    seam('主翼控制面分缝',s,[[1.55,4.25],[2.15,4.15],[2.65,3.97],[3.15,3.78]],
-      .032,wingY,'seam');
-    seam('主翼内侧折线',s,[[1.12,.05],[1.55,.35],[2.15,1.15],[2.62,1.85]],
-      .025,wingY,'seam');
-    skinPatch('翼面检修盖色块',s,[
-      [1.95,2.55],[2.35,2.68],[2.48,2.92],[2.08,2.82]
-    ],wingY,'panel');
-    seam('翼面小识别标记',s,[[2.88,2.95],[3.06,3.05]],.055,wingY,'accent');
-
-    skinPatch('尾翼浅灰尖',s,[
-      [2.42,6.18],[2.62,6.20],[2.45,6.58],[2.26,6.50]
-    ],tailY,'edge');
-  }
-
-  const podY = -0.64, podFront = -.94;
-  (function centerPod() {
-    const sections = [
-      [0,.162,.176],[.027,.190,.204],[.090,.213,.224],
-      [.220,.229,.236],[.241,.230,.236],[.263,.230,.236],
-      [.535,.231,.233],[1.805,.224,.226],[2.040,.210,.212],
-      [2.250,.166,.171],[2.380,.102,.110],[2.435,.025,.032]
-    ];
-    const shell = loft('中线双窗吊舱外壳',sections.map(([z,w,h])=>
-      ellipseRing(20,0,podY,podFront+z,w,h)),
-      k=>k===4?'podRing':k<3 || k>8?'podCap':'podShell','podCap','podCap');
-    shell.userData.centerPod = true;
-
-    function optic(name,dy,w,h,exponent,tint) {
-      const p = part(name), n = 16, normal = V(0,0,-1), y = podY+dy;
-      const make = (scale,z)=>Array.from({length:n},(_,i)=>{
-        const a=2*Math.PI*i/n, c=Math.cos(a), s=Math.sin(a);
-        return V(w*scale*Math.sign(c)*Math.pow(Math.abs(c),exponent),
-          y+h*scale*Math.sign(s)*Math.pow(Math.abs(s),exponent),z);
-      });
-      const outer=make(1,podFront-.002), rim=make(.87,podFront-.021);
-      const lens=make(.72,podFront-.013);
-      for (let i=0;i<n;i++) {
-        const j = next(i,n);
-        p.face([outer[i],outer[j],rim[j],rim[i]],'podRing',normal);
-        p.face([rim[i],rim[j],lens[j],lens[i]],'depth',normal);
-      }
-      p.face(lens,tint,normal);
-      const z = podFront-.014;
-      p.face([V(-w*.46,y+h*.25,z),V(-w*.27,y+h*.51,z),
-        V(w*.34,y+h*.51,z),V(w*.47,y+h*.25,z)],'podGlint',normal);
-      p.finish();
-    }
-    optic('吊舱蓝色小窗',.091,.091,.047,.58,'podBlue');
-    optic('吊舱深色主窗',-.062,.105,.086,.86,'podGlass');
-
-    const mountZ = [-.49,-.26,.03,.38,.69,.90];
-    const widths = [.045,.055,.064,.067,.060,.043];
-    const top = mountZ.map((z,i)=>[0,bodyLine(z,9).y+.062,z,widths[i]]);
-    const bottom = mountZ.map((z,i)=>[0,podY+.170,z,widths[i]*.82]);
-    const A = row => V(-row[3],row[1],row[2]);
-    const B = row => V(row[3],row[1],row[2]);
-    const mount = part('嵌入机腹的短挂架');
-    for (let i=0;i<mountZ.length-1;i++) {
-      const j = i+1;
-      mount.face([A(top[i]),A(top[j]),A(bottom[j]),A(bottom[i])],'slate',V(-1,0,0));
-      mount.face([B(top[i]),B(top[j]),B(bottom[j]),B(bottom[i])],'flank',V(1,0,0));
-      mount.face([A(top[i]),B(top[i]),B(top[j]),A(top[j])],'flank',V(0,1,0));
-      mount.face([A(bottom[i]),B(bottom[i]),B(bottom[j]),A(bottom[j])],'slate',V(0,-1,0));
-    }
-    for (const i of [0,mountZ.length-1]) {
-      mount.face([A(top[i]),B(top[i]),B(bottom[i]),A(bottom[i])],
-        'podRing',V(0,0,i===0?-1:1));
-    }
-    mount.finish();
-
-    const badge = part('吊舱侧面红色识别标记');
-    const onShell = (z,a)=>{
-      const t = clamp((z-.535)/(1.805-.535),0,1);
-      return V(lerp(.231,.224,t)*Math.cos(a)+.004,
-        podY+lerp(.233,.226,t)*Math.sin(a),podFront+z);
-    };
-    badge.face([onShell(1.525,.11),onShell(1.635,.11),
-      onShell(1.635,.44),onShell(1.525,.44)],'accent',V(1,0,0));
-    badge.finish();
-  })();
-
-  return model;
-}
 /* 单网格尺寸边界（JAM 模型用）：Box3 超界或含 NaN → 按比例缩回 */
 function normalizeModel(mesh, maxX, maxY, maxZ){
   maxX = maxX || 5; maxY = maxY || 2.2; maxZ = maxZ || 6;
@@ -5008,9 +4224,7 @@ function buildSuperSylphObj(){
   return _superSylphBase.clone(true);   // 深克隆：几何/材质共享，仅节点树独立（模型只构建一次）
 }
 
-/* ---------------- 班西女妖（卡通实体版）：保留 1:200 尺度与轮廓，材质换赛璐璐 ---------------- */
-var BAN_LEN = 12700, BAN_SPAN = 26000;
-var BANSHEE_GEO = null;
+/* ---------------- 班西女妖部位数据：BAN_WING/BAN_ENGINES 供 BAN_PARTS（部位命中球）使用 ---------------- */
 var BAN_WING = { upper: { rootZ:  1400, tipZ:  4600, halfSpan:  9800 },   // 前掠上翼（X 上支）
                  lower: { rootZ:  -600, tipZ: -4200, halfSpan:  9000 },   // 后掠下翼（X 下支）
                  mid:   { rootZ:  3200, tipZ:  5200, halfSpan:  5200 } };  // 前小翼
@@ -5018,94 +4232,6 @@ var BAN_ENGINES = [
   [-5400,  890,  3050], [5400,  890,  3050], [-8300,  960,  4210], [8300,  960,  4210],
   [-4950,  -10, -2010], [4950,  -10, -2010], [-7650,   40, -3450], [7650,   40, -3450]
 ];
-function banSlab(fill, z0, z1, w0, w1, yc0, yc1, h0, h1, xo0, xo1){
-  xo0 = xo0 || 0; xo1 = xo1 || 0;
-  var a = [[xo0 - w0, yc0 + h0, z0], [xo0 + w0, yc0 + h0, z0], [xo0 + w0, yc0 - h0, z0], [xo0 - w0, yc0 - h0, z0]];
-  var b = [[xo1 - w1, yc1 + h1, z1], [xo1 + w1, yc1 + h1, z1], [xo1 + w1, yc1 - h1, z1], [xo1 - w1, yc1 - h1, z1]];
-  quad(fill, a[0], a[1], b[1], b[0]);
-  quad(fill, a[3], b[3], b[2], a[2]);
-  quad(fill, a[0], b[0], b[3], a[3]);
-  quad(fill, a[1], a[2], b[2], b[1]);
-  quad(fill, a[0], a[3], a[2], a[1]);
-  quad(fill, b[0], b[1], b[2], b[3]);
-}
-function banWing(fill, halfSpan, rootZ, tipZ, rootC, tipC, yRoot, yTip, th){
-  var c = {
-    rLEt: [0, yRoot + th, rootZ - rootC * 0.5], rTEt: [0, yRoot + th, rootZ + rootC * 0.5],
-    rLEb: [0, yRoot - th, rootZ - rootC * 0.5], rTEb: [0, yRoot - th, rootZ + rootC * 0.5],
-    tLEt: [halfSpan, yTip + th * 0.4, tipZ - tipC * 0.5], tTEt: [halfSpan, yTip + th * 0.4, tipZ + tipC * 0.5],
-    tLEb: [halfSpan, yTip - th * 0.4, tipZ - tipC * 0.5], tTEb: [halfSpan, yTip - th * 0.4, tipZ + tipC * 0.5]
-  };
-  var pos = warpedBox(c);
-  fill.push.apply(fill, pos);
-  fill.push.apply(fill, mirrorPos(pos));
-}
-function banNacelle(fill, detail, x, y, z, r, len){
-  var n = 8, i, k;
-  var zs = [z + len * 0.42, z + len * 0.1, z - len * 0.32, z - len * 0.5];
-  var rs = [r * 0.62, r, r, r * 0.86];
-  for (i = 0; i < zs.length - 1; i++)
-    for (k = 0; k < n; k++){
-      var a1 = k / n * TAU, a2 = (k + 1) / n * TAU;
-      quad(fill,
-        [x + Math.cos(a1) * rs[i], y + Math.sin(a1) * rs[i], zs[i]],
-        [x + Math.cos(a2) * rs[i], y + Math.sin(a2) * rs[i], zs[i]],
-        [x + Math.cos(a2) * rs[i + 1], y + Math.sin(a2) * rs[i + 1], zs[i + 1]],
-        [x + Math.cos(a1) * rs[i + 1], y + Math.sin(a1) * rs[i + 1], zs[i + 1]]);
-    }
-  var zN = z - len * 0.5, zT = z + len * 0.56;
-  for (k = 0; k < n; k++){
-    var b1 = k / n * TAU, b2 = (k + 1) / n * TAU;
-    tri(fill, [x + Math.cos(b1) * rs[3], y + Math.sin(b1) * rs[3], zs[3]],
-             [x + Math.cos(b2) * rs[3], y + Math.sin(b2) * rs[3], zs[3]],
-             [x, y, zN]);
-    tri(fill, [x + Math.cos(b2) * rs[0], y + Math.sin(b2) * rs[0], zs[0]],
-             [x + Math.cos(b1) * rs[0], y + Math.sin(b1) * rs[0], zs[0]],
-             [x, y, zT]);
-  }
-  for (i = 0; i < zs.length; i++) ringSegs(detail, x, y, zs[i], rs[i], rs[i], 8);
-}
-function bansheeGeo(){
-  if (BANSHEE_GEO) return BANSHEE_GEO;
-  var fill = [], detail = [], i, k;
-  /* 细长舰体（鼻 +Z）：针状鼻 → 宽平舰体 → 收尾 */
-  fill.push.apply(fill, loftSolid([
-    { z:  5000, w:   90, top:  300, bot:  200 },
-    { z:  3200, w:  380, top:  520, bot:   80 },
-    { z:   800, w:  560, top:  620, bot: -100 },
-    { z: -1800, w:  540, top:  640, bot: -140 },
-    { z: -4400, w:  420, top:  560, bot:  -40 },
-    { z: -6200, w:  150, top:  380, bot:  140 }
-  ], { noseTip: [0, 240, 7600] }));
-  /* 舰背脊板 + 高尾垂尾 + 腹鳍 */
-  banSlab(fill,  2600, -4600,  160,  240,  640,  560, 320, 380);
-  banSlab(fill, -2200, -5600,  300,   80,  900, 1250,  40, 300);
-  banSlab(fill, -1800, -5200,  200,  120, -140, -160, 260, 200);
-  /* X 翼：前掠上支 / 后掠下支 / 前小翼（俯视 X 剪影） */
-  banWing(fill, BAN_WING.upper.halfSpan, BAN_WING.upper.rootZ, BAN_WING.upper.tipZ, 3400, 1200,  780,  980, 240);
-  banWing(fill, BAN_WING.lower.halfSpan, BAN_WING.lower.rootZ, BAN_WING.lower.tipZ, 3200, 1300,  -80,   60, 220);
-  banWing(fill, BAN_WING.mid.halfSpan,   BAN_WING.mid.rootZ,   BAN_WING.mid.tipZ,  1700,  800,  900, 1100, 150);
-  /* 舰首两侧前伸小翼（参考图鼻侧） */
-  banSlab(fill,  4400,  5600,  260,  160,  420,  520,  90,  70,  220,  760);
-  banSlab(fill,  4400,  5600,  260,  160,  420,  520,  90,  70, -220, -760);
-  for (k = 0; k < BAN_ENGINES.length; k++)
-    banNacelle(fill, detail, BAN_ENGINES[k][0], BAN_ENGINES[k][1], BAN_ENGINES[k][2], 230, 1400);
-  /* 尾部主喷口 ×3 */
-  for (k = -1; k <= 1; k++)
-    banNacelle(fill, detail, k * 300, 200, -6300, 260, 1200);
-  /* 羽状翼尖：上下翼尖各 3 片薄板扇（参考图翼尖羽枝） */
-  var tipY1 = 980, tipZ1 = 4600, tipY2 = 60, tipZ2 = -4200;
-  for (k = 0; k < 3; k++){
-    var fo = k * 260;
-    banSlab(fill, tipZ1 + fo, tipZ1 + fo + 1400, 140, 60, tipY1, tipY1 + 40, 420, 300, 9600 + k * 140, 9900 + k * 160);
-    banSlab(fill, tipZ1 + fo, tipZ1 + fo + 1400, 140, 60, tipY1, tipY1 + 40, 420, 300, -9600 - k * 140, -9900 - k * 160);
-    banSlab(fill, tipZ2 - fo, tipZ2 - fo - 1400, 140, 60, tipY2, tipY2 + 40, 380, 280, 8800 + k * 140, 9100 + k * 160);
-    banSlab(fill, tipZ2 - fo, tipZ2 - fo - 1400, 140, 60, tipY2, tipY2 + 40, 380, 280, -8800 - k * 140, -9100 - k * 160);
-  }
-  var fillGeo = geoFromPos(fill);
-  BANSHEE_GEO = { fill: fillGeo, edge: new THREE.EdgesGeometry(fillGeo, 25), detail: geoFromPos(detail) };
-  return BANSHEE_GEO;
-}
 /* ---------------- 预警机 AWACS 视觉：来自 awacs_preview.html（毒液式双尾撑预警机） ---------------- */
 var PAL = {
   hull:   0x5d6b78,
@@ -10495,13 +9621,6 @@ function updateRoadAnchor(dt){
   if (roadAnchor.obj) roadAnchor.obj.rotation.y = roadAnchor.t * 0.1;
 }
 
-/* ---------------- 高度闸门：统一拦截不合规刷怪 ----------------
-   FAF：交战带 600~4800；recon：低空自动空战带 <5000（高空仅随机事件管理器，绕行见 _evBypass）。 */
-var _evBypass = false;                                 // 随机事件管理器生成时置 true（允许高空编队/UNKNOWN）
-function canSpawnAt(y, mode, type){
-  if (mode === 'faf') return y > 600 && y < 4800;
-  return y > 600 && y < 5000;
-}
 /* ---------------- 侦察模式随机事件管理器（替代高空常规刷怪） ----------------
    同一时间最多 1 个事件；间隔 25~45s；事件实体随回绕平移，不瞬移贴脸。
    A. FAF 三机编队掠过（不攻击） B. UNKNOWN 雪风同款机（吊舱扫描识别） C. 偶发高空 JAM 试探。 */
@@ -10528,7 +9647,6 @@ function spawnReconEvent(){
   var i, e;
   if (r < 0.38){
     /* A. FAF 三机编队掠过：沿固定航线穿过玩家附近空域，不攻击 */
-    _evBypass = true;
     var side = Math.random() < 0.5 ? -1 : 1;
     var a0 = base + side * 0.95, dist = rand(2400, 3400);
     var fy = clamp(player.y + rand(-1400, 400), 6000, 10600);
@@ -10547,13 +9665,11 @@ function spawnReconEvent(){
         reconEv.ents.push(f);
       }
     }
-    _evBypass = false;
     if (radio) radio.push('AWACS 预警机', 'FAF 三机编队穿越本空域（友方，勿误击）', 'info');
     return 'faf_flyby';
   }
   if (r < 0.70){
     /* B. UNKNOWN 雪风同款机：1~2 架，远距离伴随探测，吊舱扫描 2s 识别为 JAM MIMIC */
-    _evBypass = true;
     var nm = Math.random() < 0.5 ? 1 : 2;
     var a1 = base + rand(-1.4, 1.4), d1 = rand(2200, 3200);
     var my = clamp(player.y + rand(-300, 200), 8000, 10600);
@@ -10562,13 +9678,11 @@ function spawnReconEvent(){
       e = spawnMimic(ex, my + rand(-60, 60), ez);
       if (e) reconEv.ents.push(e);
     }
-    _evBypass = false;
     if (radio) radio.push('WSO 武器官', '警告：探测到未知型号机体，IFF 无响应', 'warn');
     addTextP('UNKNOWN 接触 // 扫描识别', 2.2, C.hudAmber);
     return 'unknown_mimic';
   }
   /* C. 偶发高空 JAM：1~2 架从远处进场试探，发射导弹后脱离 */
-  _evBypass = true;
   var nm2 = Math.random() < 0.6 ? 1 : 2;
   var a2 = base + rand(-1.6, 1.6), d2 = rand(2600, 3800);
   for (i = 0; i < nm2; i++){
@@ -10583,7 +9697,6 @@ function spawnReconEvent(){
       reconEv.ents.push(e);
     }
   }
-  _evBypass = false;
   if (radio) radio.push('AWACS 预警机', '高空出现 JAM 截击机，注意雷达', 'warn');
   addTextP('高空 JAM 接近', 1.8, C.hudRed);
   return 'jam_probe';
@@ -12680,16 +11793,6 @@ function setMode(mode, banshee){
     startGame(!!banshee);
     printModeDebug('recon');
   }
-}
-
-function exitToTitle(){
-  fafRestore();
-  state = 'menu';
-  MODE = 'title';
-  document.body.setAttribute('data-state', 'menu');
-  setScreen('start');
-  syncState();
-  try { stage.blur(); }catch(err){}
 }
 
 /* ---------- 验收调试输出 ---------- */
