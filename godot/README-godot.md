@@ -312,3 +312,38 @@ headless/无声卡下依赖设备缓冲且 underrun 破坏确定性；烘焙为�
 clock 秒；`life` 随机源上游为无种子 `Math.random()`，本移植 `RandomNumberGenerator`（默认 randomize，
 测试 `seed_rng` 固定）——逻辑语义不变，仅确定性可测。`--headless --import` 零告警；
 input/terrain/flight/model/scene 既有测试全绿。
+
+## P2b-U2 — HudData snapshot port (DONE, 10/10 headless assertions green)
+
+`scripts/hud/hud_data.gd` — index.html `buildHUDData()`（5a6a60e-era ~11155-11310）的纯快照移植：
+`HudData.build_hud_data(state: Dictionary) -> Dictionary`，无引擎/全局依赖，状态全注入（输入契约
+见文件头）。镜像保留：warn 优先级（missile > lock > alt > none）+ 来袭导弹最近目标 brg/dist；
+lock 块（dist/type 的 kind→FAC_KIND_NAME 派生、hpFrac、leadT=dist/900 前置点 lx/ly/lz）；
+pod 块（fov/pitchDeg/scanFrac/scanning/tgtDist/tgtAltDiff/tgtType=scanLabel/mimic）；tgtCam 块
+（**tgtCamTypeLabel 与 scanLabel 分别镜像**——前者作用于目标对象：special/mimic/kind/ai/type 分支序）；
+radar 接触 rel() 旋转（o.dx=dz·fs−dx·fc, o.dz=dx·fs+dz·fc）、jamN 只计 ai='jam' 而 special 敌机
+**双推**入 jam 接触（上游平价，测试 e7/e8 锁定）、glitch 假目标闪烁、interf 噪点抖动、facs/fakes
+过滤、banZone 9000m、heading=fposmod(360−deg(yaw),360)、mslReady/flares 默认形态、engOff、
+yuki/autorun/relay/link/wing/aiDbg/mimic 透传、**B2 契约**：`D.uplink` 字符串（'uploading'/'slow'/
+'hold'/'done'/'idle'）与 `D.link` 对象（state/sig/node/dB4/dAwacs/lostT/jammed/b4Active）永不合并。
+
+**池化决策（单一一致方案）**：逐族镜像上游池集合——rel() 接触池（static 按需增长、每调用重置游标、
+原地 mutate）+ log 条目池 + 五单例（_msl_warn_s/_lock_ds/_pod_ds/_tgt_cam_s）；其余字典/数组每调用
+新建。理由：Godot Dictionary 引用语义、Array 值语义（CoW），新建成本低于 JS 但主循环每帧一次仍持续
+分配；plan §6 要求 mutate reused objects 而非 allocate；消费契约同上游=快照仅帧内消费（跨帧持有引用
+会看到下一帧 mutate，与上游同险）。
+
+记录在案的偏差：接触对象附加 range/bearing（船首相对）供 Godot UI 单位使用（dx/dz 平价不变）；
+空状态 hpMax/shieldMax=0 守卫为 0（上游 NaN 直传）；`js_round=floor(v+0.5)` 平价 Math.round
+（GDScript round 为 half-away）；log 过期条目（life≤0）快照层丢弃（上游保留隐形行由 draw 跳过）；
+抖动 RNG 隔离为每调用新建（state.rng_seed 可种子化；无 jitter 状态天然确定）——上游共享 gameplay
+rand 流（plan §6 RNG 耦合风险），追踪平价测试需据此调整。
+
+`tests/hud_data_test.gd` — (a) 空状态零值形态 16 断言；(b) 5 合成敌机→5 接触，rel/range/bearing
+手算核对 worst_delta=0.0 + dying/非活排除；(c) uplink 字符串 vs link 对象（B2）；(d) log 过滤
+（world 跳过/过期丢弃/cap 3 新优先/life 钳制 1.7→1.0）；(e) 同输入两次 JSON 相同 + warn/lock/
+pod/faf 形态。**GDScript 4.8 教训**：`String(float)` 构造不存在（用 str()）；`%` 格式化不支持
+`%.3e`（"unsupported format character"）；`var x := <Variant 表达式>` 在 warning-as-error 下需显式类型。
+运行：`godot_console.exe --headless --path <repo>/godot -s tests/hud_data_test.gd`。
+既有套件全绿（input 6/6、terrain、flight、model、scene 3/3、radio、weapons 49/49、flight_control 5/5）；
+`--headless --import` 零告警。
