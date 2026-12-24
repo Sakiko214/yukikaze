@@ -100,6 +100,54 @@ functionSourceHashes 对比已提交 meta **0/34 差异**；terrain_ref/flight_r
   不在树中（P1a 结论对 P1b 测试同样成立——P1b 测试不用 autoload）。
 - `--headless --quit --path godot` 现已可用（main scene 已注册）：_ready 跑完后 exit 0；
   地形网格构建（16641 次高度求值 + 32768 三角形）< 1 s。
+- `Transform3D.xform()` 在 4.8 stable **不存在**（"Cannot find member xform"）——用 `*`
+  运算符（`t * v`）。`Callable.call()` 返回 Variant → `:=` 推断失败，显式 `: Array` 标注。
+- `Color.to_linear()` 在 4.8 **不存在**——sRGB→linear 需手写 three r128 convertSRGBToLinear
+  公式（geometry_helpers.gd `_srgb_to_linear`）。
+- `Node3D.get_global_transform()` 在**树外**返回 Identity 并打 ERROR
+  （"Condition !is_inside_tree()"）——树外测全局变换须手动合成父链 local 变换
+  （`geometry_helpers.global_transform_of`，等价 three updateMatrixWorld 自根向下传播）。
+- 4.8 官方构建为**单精度**（real_t=float32）：坐标 ~1e4 处 ulp ≈ 1e-3；指数平滑类
+  迭代的 float32 平衡误差 ~6 ulp（实测 0.00586@10526）——测试收敛容差须按 ulp 计，
+  不能用 1e-3 级别的数学容差。
+
+## P2a-2 — player model + chase camera standalone ports (DONE, 29/29 headless tests green)
+
+**独立脚本移植；main.gd/scenes 集成属后续单元**（P2a-1 期间 main.gd/场景归 yuki-unity-probe）。
+
+- `scripts/model/player_model.gd` — createYukikaze9（index.html 3144-3589）+ buildPlayerObj
+  （3590）1:1 移植。JS 闭包结构 → `_JetBuilder` 内部类；part()/solid()/loft()/fin()/patch()/
+  ribbon()/wingBadge()/bevelRing()/intake()/intakeShoulder()/rootBlend()/nozzle()/centerPod()/
+  spine 逐段对应，数据表（palette/baseBody/各 sections）逐字转录。约定保留：机头 −Z、
+  REAR_Z0/REAR_SQUASH 尾部 Z 压缩在 tri() 推点时生效、MODEL_ZS=1.24 收尾施加到部件组
+  scale.z。材质：palette → StandardMaterial3D（albedo = `hex_color()`，即 three r128
+  convertSRGBToLinear 公式；roughness=1/metallic=0 近似纯漫反射）；块面感由逐面法线几何
+  实现（build_bucket_mesh），无 flatShading 属性——上游 r128 教训。
+- `scripts/model/geometry_helpers.gd` — 共享助手静态类。**依赖追踪结论**：createYukikaze9
+  唯一的外部共享依赖是 normalizeGroup（1977：NaN 顶点归零 + 世界 AABB + s=min(2max/sz,1)
+  整组缩回）；其余全部为函数内局部闭包（随 _JetBuilder 移植）。Unit-G 死代码清除后的
+  slabGeo/loftNZ/halfEgg/addEdgesTo 等旧助手 createYukikaze9 不使用。
+  另含 build_bucket_mesh（BufferGeometry+computeVertexNormals 等价）、hex_color、
+  ShapeUtils.Area/isClockWise/triangulateShape（ear clipping；绕向由 tri() outward 翻转自愈）、
+  global_transform_of（树外手动合成父链变换，见怪癖节）。
+- `scripts/camera/chase_camera.gd` — updateCamera recon 追尾分支（10244-10321）独立移植：
+  纯数学 RefCounted，无 Node/场景树依赖。CAM{back:90,up:26,ahead:190,fov:62}（10068）、
+  lag 0.2、tilt 90、landscape ×1.12/+5 FOV、shake ×0.6、加力抖动 0.22、巨型舰体推离 r520、
+  FOV 死区 0.05/平滑 dt×4、up=normalize(lerp(ŷ,机体up,0.3))、lookAt=pos+f×190−90ŷ、
+  three Matrix4.lookAt 移植（basis×(0,0,−1) 朝目标）。rand(−1,1) → 可播种 LCG（确定性测试）。
+  FAF/吊舱/自由观察分支不在范围。
+- `tests/model_test.gd` — 29 项断言全绿（exit 0）：模型树 174 节点/122 网格、变换全有限、
+  三角形 3826、采样法线单位长（6117 样本）。bbox（4.8 单精度实证）：原始 (8.080, 2.859,
+  12.466)；normalizeGroup s=0.9626 → 归一化 (7.778, 2.753, 12.000) ≤ (10.01, 4.41, 12.01)；
+  ×P_SCALE(6) = (46.67, 16.52, 72.00) ≤ (60.5, 27, 75.5)。上游 initFxGeo2 的
+  setScalar(P_SCALE) 覆盖 normalize 缩放后 z 跨度 12.466×6=74.8 > 72 的行为原样保留（注释）。
+  追踪相机：cruise/bank30/pullup30 ×300 步 dt=1/60 收敛至 (0,10526,90)/(0,10481,77.942)
+  （实测误差 0.00586 = float32 平衡地板，~6 ulp@10526）；FOV 钳制 [62,66]/[62,71]；
+  basis 朝 look target（dot 1.0）；landscape+boost+ab+shake+huges 压力例：有限性 +
+  r≥520 推离成立。
+
+平价测试命令（exit 0 当且仅当全过）：
+`godot_console.exe --headless --path <godot dir> -s tests/model_test.gd`
 
 ## Phased plan
 
@@ -107,14 +155,15 @@ functionSourceHashes 对比已提交 meta **0/34 差异**；terrain_ref/flight_r
 |---|---|---|
 | P1a | input layer (键位绑定/鼠标操控) | **DONE** — 6/6 tests, commit on loop |
 | P1b | flight model port (integrateFlightSpeed + attitude) | **DONE** — terrain+speed 1:1 ports, parity tests green, commit on loop |
+| P2a-2 | player model + chase camera standalone ports | **DONE** — 29/29 tests; main.gd 集成 pending |
 | P2 | HUD + weapons | pending |
 | P3 | AI + modes | pending |
 | P4 | audio + facilities | pending |
 
 ## Layout
 
-- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/main.gd` = 场景根)
+- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/main.gd` = 场景根)
 - `scenes/` — `.tscn` scenes (`main.tscn` = P1b 最小可运行场景，run/main_scene)
-- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价)
+- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2)
 - `tests/refs/` — 版本化地面真值（gen_ref.js + terrain/flight/meta JSON）
 - `.godot/` — engine cache, git-ignored
