@@ -9,6 +9,9 @@
  *   [2b] NETWORK    内联脚本无代码级 fetch(/XMLHttpRequest/import(/require(/new Worker(/sendBeacon
  *   [3] THREE PIN   three.min.js REVISION === "128" 且 ./three.min.js 恰被引用一次
  *   [4] LINE ENDINGS index.html / three.min.js 无 CRLF (.gitattributes 钉死 LF)
+ *   [5] GUARDS      回归守卫: 代码上下文 flatShading:/.flatShading= 为 0;
+ *                   block#2 含 function collide(dt); uplink: upState 存在且
+ *                   drawTacticalHUD 体内无残留 D.link === 比较
  *
  * 退出码: 任一 FAIL -> 1, 否则 0 (WARN 不致失败)。
  */
@@ -340,6 +343,79 @@ function record(id, label, status, detail) { results.push({ id, label, status, d
     else { lines.push(`    ${label}: CRLF=${crlf} loneCR=${loneCR}  FAIL`); status = 'FAIL'; }
   }
   record('4', 'LINE ENDINGS (LF pinned by .gitattributes)', status, lines.join('\n'));
+}
+
+// ---- [5] GUARDS (复用 2b 的词法状态机; 注释/字符串命中不计) ----
+{
+  const lines = [];
+  let fails = 0;
+  const blockStates = inlineBlocks.map((b) => computeStates(b.content));
+  function codeHits(re) {
+    const where = [];
+    inlineBlocks.forEach((b, bi) => {
+      const st = blockStates[bi];
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(b.content)) !== null) {
+        if (st[m.index] === CODE) where.push(lineOf(b.contentStart + m.index));
+      }
+    });
+    return where;
+  }
+  // 5a 代码上下文中 flatShading: (构造) 与 .flatShading = (赋值) 均为 0
+  const fsCtor = codeHits(/flatShading\s*:/g);
+  const fsAssign = codeHits(/\.flatShading\s*=/g);
+  const g5a = fsCtor.length === 0 && fsAssign.length === 0;
+  lines.push(`    5a flatShading ctor/assign in code context: ${fsCtor.length + fsAssign.length}` +
+    (g5a ? '  PASS' : `  FAIL @L${fsCtor.concat(fsAssign).join(',L')}`));
+  if (!g5a) fails++;
+  // 5b block#2 含 function collide(dt)
+  const b2 = inlineBlocks[1];
+  let collideAt = -1;
+  if (b2) {
+    const st2 = blockStates[1];
+    const re = /function\s+collide\s*\(\s*dt\s*\)/g;
+    let m;
+    while ((m = re.exec(b2.content)) !== null) {
+      if (st2[m.index] === CODE) { collideAt = lineOf(b2.contentStart + m.index); break; }
+    }
+  }
+  const g5b = collideAt > 0;
+  lines.push(`    5b function collide(dt) in block#2: ${g5b ? '@html L' + collideAt + '  PASS' : 'ABSENT  FAIL'}`);
+  if (!g5b) fails++;
+  // 5c uplink: upState 存在, 且 drawTacticalHUD 体内无 D.link === (大括号配对定界, 仅计 CODE 状态)
+  const upAt = codeHits(/uplink\s*:\s*upState/g);
+  let hudRange = null;
+  if (b2) {
+    const st2 = blockStates[1];
+    const md = /function\s+drawTacticalHUD\s*\([^)]*\)\s*\{/.exec(b2.content);
+    if (md) {
+      const open = md.index + md[0].length - 1;
+      let depth = 0, end = -1;
+      for (let j = open; j < b2.content.length; j++) {
+        if (st2[j] !== CODE) continue;
+        if (b2.content[j] === '{') depth++;
+        else if (b2.content[j] === '}') { depth--; if (depth === 0) { end = j; break; } }
+      }
+      if (end > 0) hudRange = [open, end];
+    }
+  }
+  let linkCmp = [];
+  if (hudRange) {
+    const st2 = blockStates[1];
+    const seg = b2.content.slice(hudRange[0], hudRange[1] + 1);
+    const segStates = st2.slice(hudRange[0], hudRange[1] + 1);
+    const reL = /D\.link\s*===/g;
+    let m;
+    while ((m = reL.exec(seg)) !== null) {
+      if (segStates[m.index] === CODE) linkCmp.push(lineOf(b2.contentStart + hudRange[0] + m.index));
+    }
+  }
+  const g5c = upAt.length > 0 && hudRange !== null && linkCmp.length === 0;
+  lines.push(`    5c uplink:upState ${upAt.length ? '@L' + upAt.join(',L') : 'ABSENT'};` +
+    ` D.link=== in drawTacticalHUD: ${linkCmp.length}${hudRange ? '' : ' (HUD fn not found)'}  ${g5c ? 'PASS' : 'FAIL'}`);
+  if (!g5c) fails++;
+  record('5', 'GUARDS (flatShading/collide/uplink)', fails ? 'FAIL' : 'PASS', lines.join('\n'));
 }
 
 // ============================ 输出 ============================
