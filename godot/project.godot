@@ -16,6 +16,7 @@ InputBus="*res://scripts/input/input_bus.gd"
 
 config/name="Yukikaze Godot Port"
 config/features=PackedStringArray("4.8")
+run/main_scene="res://scenes/main.tscn"
 
 [input]
 
