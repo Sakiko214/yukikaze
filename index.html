@@ -5686,6 +5686,8 @@ function assistLevel(rate){
 var keys = {};
 var fireHeld = false, abHeld = false;
 var joy = { id: null, dx: 0, dy: 0 };
+/* 触屏开火按 pointerId 计数：多指同按开火区时，任一指抬起不再误清 fireHeld（输入审计 D4/C4） */
+var fireTouchIds = {};
 function togglePod(){
   tgtCamForceOff('进入吊舱');                            // 互斥：吊舱退出目标追踪
   pod.on = !pod.on;
@@ -5812,7 +5814,7 @@ window.addEventListener('mousedown', function(e){
   if (e.button === 2){ e.preventDefault(); fireMissiles(); }
 });
 window.addEventListener('mouseup', function(e){
-  if (e.button === 0) fireHeld = false;
+  if (e.button === 0) fireHeld = Object.keys(fireTouchIds).length > 0;   // 触屏手指仍按着则保持
   if (e.button === 2) fafZoomHeld = false;
 });
 /* FAF 鼠标：Pointer Lock 相对位移 → 虚拟杆量（冲量累加，不乘 dt、不二次缩小）。
@@ -5855,9 +5857,9 @@ stage.addEventListener('click', function(){
 });
 /* 鼠标离开画布：清零杆量（防出画布后持续偏转） */
 stage.addEventListener('mouseleave', resetMouseStick);
-window.addEventListener('blur', function(){ for (var k in keys) keys[k] = false; fireHeld = false; flareHeld = false; rescueT = 0; fafZoomHeld = false; joy.id = null; joy.dx = 0; joy.dy = 0; abHeld = false; resetMouseStick(); });
+window.addEventListener('blur', function(){ for (var k in keys) keys[k] = false; fireHeld = false; flareHeld = false; rescueT = 0; fafZoomHeld = false; joy.id = null; joy.dx = 0; joy.dy = 0; abHeld = false; fireTouchIds = {}; resetMouseStick(); });
 document.addEventListener('visibilitychange', function(){
-  if (document.hidden){ flareHeld = false; fireHeld = false; fafZoomHeld = false; for (var k in keys) keys[k] = false; joy.id = null; joy.dx = 0; joy.dy = 0; abHeld = false; resetMouseStick(); }
+  if (document.hidden){ flareHeld = false; fireHeld = false; fafZoomHeld = false; for (var k in keys) keys[k] = false; joy.id = null; joy.dx = 0; joy.dy = 0; abHeld = false; fireTouchIds = {}; resetMouseStick(); }
 });
 
 /* ---------------- 玩家更新：姿态 / 速度 / 高度带 / 机炮自卫 ---------------- */
@@ -11572,7 +11574,7 @@ stage.addEventListener('pointerdown', function(e){
   if (e.clientX - rect.left < rect.width * 0.45 && joy.id === null){
     joy.id = e.pointerId; joy.bx = e.clientX; joy.by = e.clientY; joy.dx = 0; joy.dy = 0;
   } else {
-    fireHeld = true;
+    fireTouchIds[e.pointerId] = 1; fireHeld = true;
   }
   try{ stage.setPointerCapture(e.pointerId); }catch(err){}
 });
@@ -11584,10 +11586,16 @@ stage.addEventListener('pointermove', function(e){
 });
 function endDrag(e){
   if (e && e.pointerId === joy.id){ joy.id = null; joy.dx = 0; joy.dy = 0; }
-  if (!e || e.pointerType !== 'mouse'){ fireHeld = false; return; }
+  if (!e){ fireTouchIds = {}; fireHeld = false; return; }
+  if (e.pointerType !== 'mouse'){
+    /* 触屏：仅移除抬起的 pointerId；仍有手指在开火区则保持开火 */
+    delete fireTouchIds[e.pointerId];
+    fireHeld = Object.keys(fireTouchIds).length > 0;
+    return;
+  }
   /* 指针锁定中：pointerleave/pointercancel 可能随锁定误触发，不松开左键（pointerup 仍正常清） */
   if (e.type !== 'pointerup' && plLocked) return;
-  if (e.button === 0) fireHeld = false;
+  if (e.button === 0) fireHeld = Object.keys(fireTouchIds).length > 0;   // 鼠标松开：触屏手指仍按着则保持
   if (e.button === 2) fafZoomHeld = false;   // 开镜松开
 }
 stage.addEventListener('pointerup', endDrag);
