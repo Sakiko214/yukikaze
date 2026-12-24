@@ -437,3 +437,40 @@ DEMO=1 飞行演示保持。`tests/scene_test.gd` T4：combat manager 节点 + d
 no_depth_test/transparency/sorting_offset 变体均无效；放大穹顶半径的 SphereMesh 替换块
 则整块不渲染）。最终配置：穹顶保持 3800（天空外观不变）、dummy 默认 3.5 km（穹顶内）、
 战斗材质保持普通不透明自发光。tracer 寿命 1.5 s × 1200 m/s = 1800 m < 3800 → 全程可见。
+
+## P2b-U5 — HUD static panels + radio rows (DONE, 24/24 headless assertions green + windowed shot verified)
+
+`scripts/hud/hud_panel.gd` — `HudPanel`（CanvasLayer+Control 根，逻辑/绘制分层）：
+`transform(snapshot, bus)` 纯函数 = HudData 快照 → 显示结构（km/h=round(spd×3.6)、ALT 串、
+HP/SHD 条比例钳 0..1、武器计数串、warn 优先级横幅（missile/lock/alt/none→红/红/琥珀/空）、
+recon/faf 两套任务横幅文案（DATA/T-mm:ss/SCAN x/12 vs SCORE/KILLS/FAF·JAM）、航向 3 位补零、
+通信日志 alpha=clamp(life,0,1)、无线电行 = bus.rows + `row_alpha`（slot=rows-1-i，0=最新在底））。
+`_draw_content` 复刻 index.html drawTacticalHUD §1（TL 状态：segBar 12 段 HP/SHD+数值+AB/MIL+
+MILITARY POWER/AFTERBURNER+G）、§2（km/h 与 ALT 垂直刻度带 6 格+指针三角+当前值）、§3（TR 武器：
+GUN 热条 10 段+OVERHEAT 闪、MSL n/12+装填环、FLR n/128+连射冷却条、FREE FIRE）、§4（任务面板+
+航向带 15° 格+90° 主格 N/E/S/W+警告闪）、§4b/4b2（YUKIKAZE 接管/全权面板）、§4c 右缘 RELAY/UPLINK/
+B4、§4b3 tgtCam 遥测条、§6 通信日志 3 行、radio draw()（底板+1px 边框+角括号+逐行 alpha 梯度+
+呼号 kind 色+正文 BODY_COLOR+fitText 截断）、§7a 准星（r14 圆+四刻线+r30 提前量圈）。
+**Canvas2D→Godot 映射记录**：measureText→`Font.get_string_size`；segBar 上游即离散 n 段→步进 band
+（逐段 draw_rect，无像素渐变）；radio"渐变"=上游逐行 alpha 堆叠（ROW_ALPHA_STEP×slot+淡入淡出乘子）；
+arc→32 点 draw_polyline 近似；textBaseline=middle→y−size/2 近似；draw_string 实参序
+`(font, pos, text, alignment, width, font_size, modulate)`（4.8 实证，ClassDB 核对）。
+**活值记录**：_display 在 feed 时冻结，绘制层持有 bus 时按 bus.rows 实时重算 radio_rows +
+`_process` 每帧 queue_redraw——上游 draw() 每帧重算 alpha 的等价物（首版截图因画布陈旧只显 1 行，
+已修）。**bold 记录**：Godot 4 draw_string 无 bold 变体 → 呼号标签同尺寸常规字重近似。
+**main.gd 集成延后**（yuki-unity-probe mid-P2c）：本单元独立场景 `scenes/hud_preview.tscn` +
+`hud_preview.gd`（合成快照每 ~2s 循环 4 变体：巡航/导弹警告+上传/FAF+全权/高度警告+雪风规避；
+YUKIKAZE_SHOT / YUKIKAZE_SHOT_FRAMES 钩子复刻 main.gd 模式，读而未改）。
+
+**CJK 回退判定**：Windows 窗口模式截图验证——Godot 4 系统字体回退生效，全部中文文案
+（侦察观测/自卫/自由开火/上传中/导弹接近/数据链上传确认/雷达出现不明回波/指挥中心/预警机/
+来袭导弹两枚转向规避）渲染无豆腐块；headless Linux 无中文字体环境未验证（CI 截图不在本单元门禁）。
+备用英文标签路径：环境变量 `YUKIKAZE_HUD_ASCII=1`（_ascii 标志保留，文案切换待后续单元）。
+
+`tests/hud_panel_test.gd` — 变换层 24 断言：(a) 格式化（1152/10500/042 补零/7/12/128/128）
+(b) 条比例钳制（1.4→1.0、−0.2→0.0、flareCd 0.6/0.3→0、装填环条件）(c) warn 优先级四态+
+recon/faf 横幅文案 (d) 日志顺序+alpha 钳制+warn 透传 (e) 无线电行 alpha 数学 vs radio_bus 常数
+（slot 梯度 0.72/1.0、淡入、淡出<1）(f) 节点构建+feed 无崩溃（_ready 首帧触发→首帧后断言）。
+运行：`godot_console.exe --headless --path <repo>/godot -s tests/hud_panel_test.gd`。
+窗口验证：`godot.exe --path godot res://scenes/hud_preview.tscn -- "YUKIKAZE_SHOT=<png>" "YUKIKAZE_SHOT_FRAMES=140"`
+→ 面板齐全、CJK 无豆腐、无线电双行淡出梯度可见。既有套件全绿；`--headless --import` 零告警。
