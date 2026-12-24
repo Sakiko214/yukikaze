@@ -54,27 +54,51 @@ func t1_echo_filter(bus: Node) -> void:
 		_fail("T1", "just() consume-on-read contract broken")
 
 func t2_mode_gating(bus: Node) -> void:
-	bus.set_mode(bus.Mode.RECON)
-	if not bus.is_game_action("pod_toggle"):
-		_fail("T2", "pod_toggle should be gated ON in RECON")
-	elif bus.is_game_action("flares_alt") and not bus.is_game_action("free_look"):
-		bus.set_mode(bus.Mode.FAF)
-		if bus.is_game_action("pod_toggle") or bus.is_game_action("flares_alt"):
-			_fail("T2", "pod_toggle/flares_alt should be gated OFF in FAF")
-		elif not bus.is_game_action("free_look"):
-			_fail("T2", "free_look should be gated ON in FAF")
-		else:
-			# gating must also filter the counting path
-			bus.clear_all_state()
-			_inject(bus, _key(KEY_V))
-			_inject(bus, _key(KEY_C))
-			if bus.press_count("pod_toggle") != 0 or bus.press_count("free_look") != 1:
-				_fail("T2", "mode-gated counting wrong: pod=%d free_look=%d" % [
-					bus.press_count("pod_toggle"), bus.press_count("free_look")])
-			else:
-				_pass("T2 (mode gating: RECON/FAF tables + gated counting)")
+	# Corrected contract per upstream branch-by-branch key inventory:
+	# wing 4/5/6/9 + Tab + Backquote + KeyT in BOTH modes; yuki X, b4 B,
+	# assist N are RECON-only (FAF: unused held-state); pod_*/flares_alt
+	# RECON-only; free_look/mouse_aim FAF-only.
+	var checks := [
+		["pod_toggle", bus.Mode.RECON, true],
+		["pod_toggle", bus.Mode.FAF, false],
+		["flares_alt", bus.Mode.RECON, true],
+		["flares_alt", bus.Mode.FAF, false],
+		["free_look", bus.Mode.RECON, false],
+		["free_look", bus.Mode.FAF, true],
+		["wing_cmd_follow", bus.Mode.RECON, true],
+		["wing_cmd_follow", bus.Mode.FAF, true],
+		["lock_cycle", bus.Mode.RECON, true],
+		["lock_cycle", bus.Mode.FAF, true],
+		["yuki_toggle", bus.Mode.RECON, true],
+		["yuki_toggle", bus.Mode.FAF, false],
+		["assist_toggle", bus.Mode.RECON, true],
+		["assist_toggle", bus.Mode.FAF, false],
+	]
+	var bad := 0
+	for c in checks:
+		bus.set_mode(c[1])
+		if bus.is_game_action(c[0]) != c[2]:
+			_fail("T2", "%s in mode %d expected %s got %s" % [c[0], c[1], str(c[2]), str(bus.is_game_action(c[0]))])
+			bad += 1
+	if bad != 0:
+		return
+	# gating must also filter the counting path (FAF context)
+	bus.set_mode(bus.Mode.FAF)
+	bus.clear_all_state()
+	_inject(bus, _key(KEY_V))   # pod_toggle: FAF-off -> not counted
+	_inject(bus, _key(KEY_C))   # free_look:  FAF-on  -> counted
+	_inject(bus, _key(KEY_N))   # assist_toggle: FAF-off (corrected) -> not counted
+	_inject(bus, _key(KEY_X))   # yuki_toggle: FAF-off (corrected) -> not counted
+	_inject(bus, _key(KEY_4))   # wing_cmd_follow: FAF-on -> counted
+	if bus.press_count("pod_toggle") != 0 or bus.press_count("free_look") != 1 \
+			or bus.press_count("assist_toggle") != 0 or bus.press_count("yuki_toggle") != 0 \
+			or bus.press_count("wing_cmd_follow") != 1:
+		_fail("T2", "mode-gated counting wrong: pod=%d free_look=%d assist=%d yuki=%d wing=%d" % [
+			bus.press_count("pod_toggle"), bus.press_count("free_look"),
+			bus.press_count("assist_toggle"), bus.press_count("yuki_toggle"),
+			bus.press_count("wing_cmd_follow")])
 	else:
-		_fail("T2", "RECON-side gating wrong (pod_toggle/flares_alt/free_look)")
+		_pass("T2 (mode gating: upstream-aligned tables + gated counting)")
 
 func t3_sens_clamp() -> void:
 	if MouseLookScript.clamp_sens(99.0) != 2.5:

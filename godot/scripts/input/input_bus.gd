@@ -34,9 +34,15 @@ const KEYCODE_TABLE := {
 	"QUOTELEFT_NOTE": "` key = KEY_QUOTELEFT; KEY_BACKQUOTE absent in 4.8",
 }
 
-## action -> allowed modes. Mode-gated dual bindings (upstream parity):
-##  C  = flares_alt (RECON) / free_look (FAF)     X = pod_zoom_out (RECON) / yuki_toggle (FAF)
-##  V/G/B pod+autorun are RECON-only (FAF disables them upstream).
+## action -> allowed modes. Aligned to the upstream Three.js input audit's
+## branch-by-branch key inventory (post-fix tree):
+##  RECON branch: wing 4/5/6/9, Tab lock-cycle, Backquote dk-summon, KeyT
+##    target-cam, KeyX yuki, KeyG autorun, KeyB b4, KeyN assist, pod V/3,
+##    C flares_alt, rescue R.
+##  FAF branch: wing 4/5/6/9, Tab, Backquote, KeyT, KeyC free-look, KeyF
+##    mouse-aim, 1 missile, 2 flares, KeyM; V/G/B swallowed as recon-only;
+##    X/N/R fall through to unused held-state (NOT game actions in FAF).
+##  Mode-gated dual binding: C = flares_alt (RECON) / free_look (FAF).
 var action_mode_table: Dictionary = {
 	"move_pitch_up": [Mode.RECON, Mode.FAF],
 	"move_pitch_down": [Mode.RECON, Mode.FAF],
@@ -46,7 +52,7 @@ var action_mode_table: Dictionary = {
 	"yaw_right": [Mode.RECON, Mode.FAF],
 	"afterburner": [Mode.RECON, Mode.FAF],
 	"brake": [Mode.RECON, Mode.FAF],
-	"assist_toggle": [Mode.RECON, Mode.FAF],
+	"assist_toggle": [Mode.RECON],
 	"missile": [Mode.RECON, Mode.FAF],
 	"flares": [Mode.RECON, Mode.FAF],
 	"flares_alt": [Mode.RECON],
@@ -62,16 +68,16 @@ var action_mode_table: Dictionary = {
 	"pod_toggle": [Mode.RECON],
 	"pod_zoom_in": [Mode.RECON],
 	"pod_zoom_out": [Mode.RECON],
-	"yuki_toggle": [Mode.FAF],
-	"b4_toggle": [Mode.FAF],
-	"target_cam": [Mode.FAF],
+	"yuki_toggle": [Mode.RECON],
+	"b4_toggle": [Mode.RECON],
+	"target_cam": [Mode.RECON, Mode.FAF],
 	"mouse_aim": [Mode.FAF],
-	"wing_cmd_follow": [Mode.FAF],
-	"wing_cmd_free": [Mode.FAF],
-	"wing_cmd_focus": [Mode.FAF],
-	"wing_cmd_evade": [Mode.FAF],
-	"lock_cycle": [Mode.FAF],
-	"dk_summon": [Mode.FAF],
+	"wing_cmd_follow": [Mode.RECON, Mode.FAF],
+	"wing_cmd_free": [Mode.RECON, Mode.FAF],
+	"wing_cmd_focus": [Mode.RECON, Mode.FAF],
+	"wing_cmd_evade": [Mode.RECON, Mode.FAF],
+	"lock_cycle": [Mode.RECON, Mode.FAF],
+	"dk_summon": [Mode.RECON, Mode.FAF],
 }
 
 var current_mode: int = Mode.TITLE
