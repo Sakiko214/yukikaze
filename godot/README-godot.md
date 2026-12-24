@@ -497,3 +497,36 @@ update_engine/start_engine。
 (b) 噪声同种子逐样本一致/异种子不同；(c) dB 映射 + ramp 收敛 + mute→-80dB + 恢复；
 (d) 引擎律采样点 46/76/102 + 0.045/0.075/0 + 平滑收敛 + bus 状态收敛。
 headless 帧率 >60fps：ramp 等待用 150 帧而非 40。
+
+## P2b-U6 — Tactical HUD overlay: radar + world-anchored markers (DONE, 31/31 headless assertions green + windowed shot verified)
+
+`scripts/hud/tactical_overlay.gd` — `TacticalOverlay`（CanvasLayer+Control 根，逻辑/绘制分层）。
+纯变换静态函数（测试对象）：
+- `to_screen(world, cam{pos,forward,right,up,fov}, vp_w, vp_h)`：d=world−pos；depth=dot(d,forward)；
+  depth<1.0 → behind（上游 `_pv.z>−1` 同义）；ndc_x=dot(d,right)/depth/(tan(fov/2)·aspect)；
+  ndc_y=dot(d,up)/depth/tan(fov/2)；screen=((ndc_x+1)/2·W,(1−ndc_y)/2·H)（上游 offX/offY=0）。
+- `radar_xy(rel, yaw, rcx, rcy, rr=78, range=50000)`：上游 radarXY 原样（rel 坐标二次 yaw 旋转
+  fx=dx·cos−dz·sin / fz=dx·sin+dz·cos；sc=rr/range；±(rr−4) 钳制；y 轴翻转）。
+- `contact_style(kind)`：faF 青方块/jam 红方块/boss 琥珀菱形/fac 按 faction 红或青菱形/fake 空心三角/
+  tgt 圆环；`jam_gate(D)`：门控 interf>0.25||glitch||emp>0||ewNear(0.45)，strength=max 公式同上游 §8；
+  `vignette_alpha(hp,hurt)`：低 HP 稳态 (0.35−hp)/0.35×0.55 + hurt×0.55 钳 0..0.55（上游红晕外缘
+  alpha 的纯函数化）；`kill_marks_active(t≤2)`；`scan_box_r(d)=clamp(3200/d×22,14,46)`。
+绘制层复刻 §5/§5b/§8/§9 + drawHUD 世界锚定段：雷达方框/内半框/十字、双轴扫描线渐隐拖尾（8 段步进
+band）、blip/设施菱形/假目标三角/锁定圆环、本机箭头、旁读数（FAF/JAM/SCAN/ALTΔ）、JAMMING/电子战/
+BANSHEE 区标签、TERRAIN MASKING 条、僚机指令、SHOTS/HITS/KILLS、jam 雪花 26 条 + SIGNAL DEGRADED
+乱码 + BLOOD ROAD、EMP 白闪、HIGH G、扫描框+标签、锁定菱形+LOCK 文本（干扰抖动）、击杀标记菱形+
+KILL/HIT 淡出、浮动世界文字、红晕（径向渐变→10 级同心矩形 band）。
+**记录**：`draw_string` 实参序同 U5；渐变→步进 band；arc→polyline；红晕 band 用 draw_rect 描边
+（首版同心细圆观感错误已修）；TERRAIN MASKING segBar 首版漏画已补。
+
+`scenes/tactical_preview.tscn` + `scripts/hud/tactical_preview.gd` — 独立预览：合成 HudData
+（5 接触公转运动、1 锁定+1 扫描同目标、2 击杀标记、jam 0.6、ewNear、g=7.5、低 HP 红晕、mask 70%/AGL800）
++ 固定合成相机基（fov 67）；YUKIKAZE_SHOT/FRAMES 钩子复刻 main.gd（读而未改）。
+**截图判定**：雷达+blip+扫描线+读数齐全；扫描框+LOCK 菱形+双标签同显；KILL/HIT 菱形+浮动文字；
+红晕边缘 band；HIGH G//过载 7.5G；BLOOD ROAD+jam 雪花；CJK 全渲染无豆腐。已知几何平价瑕疵：
+僚机指令行在 H=648 视口被裁（上游同坐标 rcy+rr+36 在更高视口才完整）。
+
+`tests/tactical_overlay_test.gd` — (a) to_screen 手算（中心/上/右/背后/depth==1 边界/aspect）
+(b) 7 种 contact_style (c) radar_xy 范围缩放+钳制+yaw (d) jam 门控六态 (e) 击杀过期过滤
+(f) vignette 五态 (g) 节点构建+feed 无崩溃。运行同前套件形态。
+既有套件全绿（含 scene_test 5/5）；`--headless --import` 零告警。
