@@ -114,6 +114,10 @@ functionSourceHashes 对比已提交 meta **0/34 差异**；terrain_ref/flight_r
   ——用 `while arr.size() > cap: arr.remove_at(0)`。
 - `Dictionary.merge(other)` 覆盖语义显式传 `merge(other, true)`（缺省参数在不同版本间有
   歧义，P2b 测试统一显式传 true）。
+- 浮点 `%` 在 GDScript 4 仅整数——JS 浮点取模用 `fmod(a, b)`（P3-AI-1 bank-to-turn 角差）。
+- **Quaternion xform 的 NaN 掩盖**：4.8 对非单位四元数 `q * v` 打 ERROR（"must be
+  normalized"）并返回有限回退值——three.js 传播 NaN。移植含 NaN 守卫的代码须在乘法前
+  显式检查 q 有限性（P3-AI-1 enemy_ai.gd 机头向量守卫即此模式），否则上游 NaN 守卫变死代码。
 
 ## P2a-1 — terrain visuals + sky + sea clouds + screenshot hook (DONE, 3/3 headless tests green)
 
@@ -255,6 +259,68 @@ YUKIKAZE_DEMO=1 脚本驱动（2s 拉杆后改平）→ FlightControl.tick → �
 basis + chase_camera.update → Camera3D position/basis/fov。headless --quit exit 0；
 窗口演示截图（Vulkan）：喷气机模型可见、演示姿态与中立对照（地平线倾角/机体剪影姿态差）。
 
+## P3-AI-1 — enemy AI state machine standalone port (DONE, 77/77 headless tests green)
+
+**独立逻辑类；main.gd/场景集成属后续单元。** 行为契约测试（rng 注入确定化概率分支）。
+
+- `scripts/ai/enemy_ai.gd` — aiUpdate（index.html 7522-7960）完整状态机 + 助手
+  （turnToward 7070、aiPickFoe 7085、aiPatrolPoint 7093、aiAim 7116、aiSetState 7160、
+  MNV_INFO 7166、aiStartManeuver 7183、aiChooseManeuver 7210、aiDropFlares 7499）1:1 移植。
+  纯逻辑静态类；state/敌机实体 Dictionary 注入契约见文件头。**开火决策发射 fire_intents**
+  （[{kind:"gun"|"msl"|"flare_ai", spawn:Dictionary}]——spawn 为上游 eBullets/missiles/热诱弹
+  载荷形状；集成方推入 weapons state；weapons.gd 未动）。
+- **状态转移图**（当前树常数实证）：
+  ```
+  PATROL ──aiPickFoe d<3200──────────────→ INTERCEPT
+  INTERCEPT ──d<720∧d>200∧dotF>0.55──────→ HEAD_ON
+  INTERCEPT ──d<700──────────────────────→ DOGFIGHT
+  INTERCEPT ──stateT>10──────────────────→ RE_ENGAGE
+  HEAD_ON ──stateT>rand(2,4)（每帧重掷）──→ DOGFIGHT
+  MANEUVER ──prg≥1（有敌）───────────────→ RE_ENGAGE；（无敌）→ PATROL
+  DOGFIGHT ──d>900───────────────────────→ INTERCEPT
+  DOGFIGHT ──stateT>9────────────────────→ EGRESS
+  导弹威胁（target===e ∧ d<1500 ∧ stateT>0.5 ∧ 非 manv/evade/ingress/egress）
+    → 35% MANEUVER（防御桶）/ 65% EVADE（内联 break，mnvDur 1.2~2.0）
+  EVADE ──mnvT>mnvDur（有敌）────────────→ RE_ENGAGE；（无敌）→ PATROL
+  RE_ENGAGE ──d<2600∧dotF<−0.2───────────→ HEAD_ON
+  RE_ENGAGE ──d<800──────────────────────→ DOGFIGHT
+  RE_ENGAGE ──stateT>6───────────────────→ INTERCEPT
+  EGRESS ──stateT>1.8∧hr≤4200（有敌）────→ RE_ENGAGE；（无敌）→ PATROL
+  EGRESS ──stateT>1.8∧hr>4200────────────→ 回收（alive=false）
+  任意态（非 ingress/manv/evade）──水平距玩家>4200──→ INGRESS（玩家前方 900~1600 重入）
+  INGRESS ──near<2000²∨stateT>20─────────→ PATROL
+  目标死亡/dying ──→ PATROL（非 ingress/manv 态）
+  PEACEFUL 分支：只飞航线（ingress 点 lerp→玩家；near 后 2.2s 脱离加速 ≤430）
+  ```
+- **开火门**：机炮 state∈{head_on,dogfight,intercept} ∧ td<rangeMax（head_on 520/其余 460）
+  ∧ fireT≤0 ∧ aimDot>aimMin（0.55/0.68）；fireT 重置 rand(0.45,1.1)×(1+0.8×effMask)。
+  导弹 mslT≤0 ∧ td∈(250,600) ∧ aimDot>0.5 → mslT=rand(9,15)。散布 雷达站存活 0.014/0.02。
+- **怪癖保留**：① 四元数 NaN 净化（任何非有限分量 → identity + ai_debug.nan）；
+  ② **Godot 4.8 Quaternion xform 对非单位四元数打 ERROR 并返回有限回退（mask NaN）——
+  three 传播 NaN**；移植在机头向量乘法前显式检查 q 有限性以恢复上游 fw-NaN 守卫行为
+  （ai_debug.fw_bad）；③ head_on 驻留 rand(2,4) 每帧重掷；④ 水平回中 `if(false&&...)`
+  停用（排查 NaN）1:1 保留；⑤ 撞地判坠毁 dying=0.8/alive 保持 true/提前 return；
+  ⑥ 最小间距 <120 分离限速 45u/s 只横向/向上；⑦ 速度率限 升≤19.2dt/降≤10dt +
+  clamp(240, fast?460:340)||300；⑧ JS `a||b` falsy 语义（_js_or_f）；⑨ aiAim 的 dy
+  边界/地形修正顺序与 bank-to-turn 用修正后 dx/dz；⑩ 机动高度门槛互换规则逐字。
+- **死代码标注**（当前树实证）：turnToward/AI_TURN=1.5 零调用（按规格移植并标注）；
+  e.high 从未赋值（仅读，缺省 false=低空分支）；AI 导弹 life=4.5 从未递减（死字段）；
+  反向飞行检测在本树实际不可触发（heading 每帧由 q 重算 → dotNV≡1；1:1 保留）。
+- `tests/enemy_ai_test.gd` — 77/77 绿（exit 0）：(a) 巡逻 600 步稳定/零开火/位移/高度带 +
+  探测门 3500 不触发/2000 触发；(b) intercept→head_on（d500 dotF1.0）/→dogfight（d400
+  dotF0.484）/→re_engage（stateT>10）/死目标清零；(c) 机动高度门槛 5 例 + 选择桶
+  （threat 0.1→barrel_roll/0.4→scissors；closing→high_yoyo；近距 0.1→low_yoyo/0.3→
+  hook_turn/0.5→lag_roll；一般→snake）+ 三门（cd/state/无敌）+ head_on 流内机动触发 +
+  head_on→dogfight 时序 3.98s（rand(2,4) 重掷怪癖实证）；(d) dogfight 出/入（d>900/
+  stateT>9）+ egress→re_engage/远距回收 + re_engage 门；(e) 导弹威胁→evade（threatT 2.5
+  + 热诱弹 intent）+ evade→re_engage（mnvDur）+ 咬尾标记 1.2 + 上游无低血触发（构造实证）；
+  (f) NaN 注入→containment（nan/fw_bad 计数、速度有限、无死循环）；(g) 开火门全例
+  （射程/射界/冷却/遮蔽减速 fireT∈[0.63,1.54]、rng0.5 确定性弹速 760、msl 形状/目标引用/
+  冷却 12、shots 统计）。状态转移时序在输出打印存档。
+
+平价测试命令（exit 0 当且仅当全过）：
+`godot_console.exe --headless --path <godot dir> -s tests/enemy_ai_test.gd`
+
 ## Phased plan
 
 | Phase | Scope | Status |
@@ -266,14 +332,15 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
 | P2a-3 | flight control port + scene integration (flyable) | **DONE** — 5/5 tests, demo shot verified |
 | P2b-LOGIC | weapons/ballistics/lock standalone logic ports | **DONE** — 49/49 behavior-contract tests; main.gd 集成 pending |
 | P2 | HUD + weapons | pending |
+| P3-AI-1 | enemy AI state machine standalone port | **DONE** — 77/77 behavior-contract tests; main.gd 集成 pending |
 | P3 | AI + modes | pending |
 | P4 | audio + facilities | pending |
 
 ## Layout
 
-- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/main.gd` = 场景根)
+- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/ai/` = P3-AI-1, `scripts/main.gd` = 场景根)
 - `scenes/` — `.tscn` scenes (`main.tscn` = P1b 最小可运行场景，run/main_scene)
-- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2)
+- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2, `weapons_test.gd` = P2b-LOGIC, `enemy_ai_test.gd` = P3-AI-1)
 - `tests/refs/` — 版本化地面真值（gen_ref.js + terrain/flight/meta JSON）
 - `.godot/` — engine cache, git-ignored
 ## P2b-U1 — RadioBus port (DONE, 6/6 headless tests green)
