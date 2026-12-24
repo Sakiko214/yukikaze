@@ -23,6 +23,9 @@ const Terrain := preload("res://scripts/flight/terrain.gd")
 const TerrainVisual := preload("res://scripts/visual/terrain_visual.gd")
 const SkyDomeMod := preload("res://scripts/visual/sky_dome.gd")
 const SeaCloudsMod := preload("res://scripts/visual/sea_clouds.gd")
+const FlightControl := preload("res://scripts/flight/flight_control.gd")
+const PlayerModel := preload("res://scripts/model/player_model.gd")
+const ChaseCamera := preload("res://scripts/camera/chase_camera.gd")
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -42,6 +45,12 @@ var _noterrain := false
 var _cam_top := false
 var _prodbox := false
 var _cull_test := false
+var _demo := false                       # YUKIKAZE_DEMO=1：脚本驱动飞行（截图前演示控制回路）
+var _demo_t := 0.0
+var _player: Node3D
+var _fc_st: Dictionary                   # flight_control 状态（pos/quat/speed/...）
+var _chase                                # chase_camera.gd 实例（追尾相机；无类型避免成员误检）
+var _assist := false                     # N 键辅助回平开关
 var _shot_path := ""
 var _shot_frames := 0
 var _shot_pending := false
@@ -51,6 +60,7 @@ var _sky_state := {"t": 0.0}
 func _ready() -> void:
 	_parse_shot_args(OS.get_cmdline_user_args(), OS.get_environment("YUKIKAZE_TERRAIN_GRID"))
 	_build_world()
+	_setup_flight()
 	_place_camera()
 
 ## 参数解析（纯函数化以便 scene_test 注入伪参数）。
@@ -68,6 +78,8 @@ func _parse_shot_args(args: PackedStringArray, env_grid: String) -> void:
 			_fog_off = true
 		elif a == "YUKIKAZE_CULLTEST=1":
 			_cull_test = true
+		elif a == "YUKIKAZE_DEMO=1":
+			_demo = true
 		elif a == "YUKIKAZE_PRODBOX=1":
 			_prodbox = true
 		elif a == "YUKIKAZE_CAM_TOP=1":
@@ -158,9 +170,52 @@ func _place_camera() -> void:
 	_camera.position = Vector3(Terrain.AF_X, 6000.0, Terrain.AF_Z) if _cam_top else Vector3(Terrain.AF_X, Terrain.af_y + 600.0, Terrain.AF_Z + 1400.0)
 	_camera.look_at(Vector3(Terrain.AF_X, Terrain.af_y - 5000.0, Terrain.AF_Z), Vector3.UP) if _cam_top else _camera.look_at(Vector3(Terrain.AF_X, Terrain.af_y, Terrain.AF_Z), Vector3.UP)
 
+func _setup_flight() -> void:
+	# P2a-3：player_stub → 真实模型 + 飞行控制状态；InputBus RECON 模式
+	var bus := get_node_or_null("/root/InputBus")
+	if bus:
+		bus.set_mode(bus.Mode.RECON)
+	_player = $Player
+	_player.set_script(null)                       # 摘除 player_stub（tscn 不变）
+	_player.add_child(PlayerModel.build())
+	_fc_st = FlightControl.make_initial(
+		Vector3(Terrain.AF_X, 10500.0, Terrain.AF_Z), 320.0)
+	_chase = ChaseCamera.new()
+	# 追尾相机首帧初始化：pos - f×90 + ŷ×26（f=(0,0,-1)）
+	_chase.position = _fc_st["pos"] + Vector3(0.0, 26.0, 90.0)
+
+func _step_flight(delta: float) -> void:
+	if _player == null:
+		return
+	var held: Dictionary = {}
+	var assist := _assist
+	if _demo:
+		_demo_t += delta
+		held = {"move_pitch_up": _demo_t < 2.0}     # 爬升 2s 后改平（截图展示姿态）
+	else:
+		var bus := get_node_or_null("/root/InputBus")
+		if bus:
+			for a in bus.action_mode_table.keys():
+				held[a] = bus.is_held(a)
+			if bus.just("assist_toggle"):
+				_assist = not _assist
+			assist = _assist
+	FlightControl.tick(delta, _fc_st, held, assist)
+	_player.global_position = _fc_st["pos"]
+	_player.global_basis = Basis(_fc_st["quat"])
+	var cam_st := {
+		"pos": _fc_st["pos"], "quat": _fc_st["quat"], "ab": _fc_st["ab"],
+		"boost_t": 0.0, "shake": 0.0, "landscape": false, "huges": [],
+	}
+	var r: Dictionary = _chase.update(delta, cam_st)
+	_camera.global_position = r["position"]
+	_camera.global_basis = r["basis"]
+	_camera.fov = float(r["fov"])
+
 func _process(delta: float) -> void:
 	if _sky:
 		SkyDomeMod.update_for_frame(_sky, _camera, delta, _sky_state)
+	_step_flight(delta)
 	if _shot_pending:
 		_shot_frames -= 1
 		if _shot_frames <= 0:

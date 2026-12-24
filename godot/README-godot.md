@@ -230,6 +230,31 @@ headless 场景测试：`godot_console.exe --headless --path <godot> -s tests/sc
 平价测试命令（exit 0 当且仅当全过）：
 `godot_console.exe --headless --path <godot dir> -s tests/weapons_test.gd`
 
+## P2a-3 — flight control port + scene integration (DONE, 5/5 headless tests green, flyable)
+
+`scripts/flight/flight_control.gd` — RECON 飞行控制律 1:1 移植（updatePlayer recon 分支 +
+updateTerrainGuard + assistLevel）。纯逻辑 `tick(dt, st, held, assist)` 变更注入的状态字典
+（pos/quat/speed/ab/brake/vel/ra/alt_warn/low_t）。移植常数：FL 块（pitchRate 1.25 /
+rollRate 2.6 / yawRate 0.8 / speedMin 180 / speedBase 300 / speedAB 470 / speedBrake 220 /
+ceil 14000，经 flight_model.gd FL 快照）+ MAX_PITCH_RATE 1.15 / MAX_ROLL_RATE 2.9（FAF 满杆
+常数，记录用；RECON 实际用 FL 速率）。姿态律顺序 pitch(QX)→roll(QZ)→yaw(QY)→assist；
+四元数守卫 |q|∉[0.9,1.1]→identity；速度积分 dts2=min(dt,0.05)、smKey='rec'、
+extraDrag=3·|pit|、gravAccel=-f.y·9.8；位置沿体轴推进 + FL.ceil 软夹 + 地形 guard
+（clearY<0→ground+60+抬 0.55 rad；<45 持续 3s→ground+55+抬 0.5；altWarn<80）。
+偏差记录：brake 阻力项 +6（上游 RECON 缺失、FAF 分支才有）；joy 模拟摇杆项省略；
+pod/yuki/autorun 分支不在范围；real_t 单精度容差 ~1e-6。
+
+`tests/flight_control_test.gd` — 5 个确定性复放：中立 300 步直平飞（quat 旋转 0°、Δy 0、
+速度带内）；拉杆 60 步爬升 174.8 m、俯仰速率 71.6°/s = FL.pitchRate 上限；滚转 0.2s→29.8°
++ 拉杆转向 49.1°；地形 guard（min AGL 0.1 不下地、拉起跳变检测、alt_warn）；AB 363 /
+brake 289（衰减带内）。全部有限性断言；exit 0 iff pass。
+
+`scripts/main.gd` 集成：$Player 摘除 player_stub → PlayerModel.build() 模型子节点；
+InputBus.set_mode(RECON)；_process：InputBus held 态（+N 辅助开关 just()）或
+YUKIKAZE_DEMO=1 脚本驱动（2s 拉杆后改平）→ FlightControl.tick → 模型 global_position/
+basis + chase_camera.update → Camera3D position/basis/fov。headless --quit exit 0；
+窗口演示截图（Vulkan）：喷气机模型可见、演示姿态与中立对照（地平线倾角/机体剪影姿态差）。
+
 ## Phased plan
 
 | Phase | Scope | Status |
@@ -237,7 +262,8 @@ headless 场景测试：`godot_console.exe --headless --path <godot> -s tests/sc
 | P1a | input layer (键位绑定/鼠标操控) | **DONE** — 6/6 tests, commit on loop |
 | P1b | flight model port (integrateFlightSpeed + attitude) | **DONE** — terrain+speed 1:1 ports, parity tests green, commit on loop |
 | P2a-1 | terrain visuals + sky + sea clouds + screenshot hook | **DONE** — 3/3 tests, windowed shot verified |
-| P2a-2 | player model + chase camera standalone ports | **DONE** — 29/29 tests; main.gd 集成 pending |
+| P2a-2 | player model + chase camera standalone ports | **DONE** — 29/29 tests; main.gd 集成 **DONE (P2a-3)** |
+| P2a-3 | flight control port + scene integration (flyable) | **DONE** — 5/5 tests, demo shot verified |
 | P2b-LOGIC | weapons/ballistics/lock standalone logic ports | **DONE** — 49/49 behavior-contract tests; main.gd 集成 pending |
 | P2 | HUD + weapons | pending |
 | P3 | AI + modes | pending |
