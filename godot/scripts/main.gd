@@ -1,59 +1,180 @@
-# main.gd — P1b 最小可运行场景（scenes/main.tscn 的根脚本）：
-#   · 粗地形网格：129² 网格覆盖 [-24000, 24000]（步距 375 m），高度取自
-#     scripts/flight/terrain.gd（index.html 地形闭包 1:1 移植），平面着色占位材质。
-#   · Camera3D 悬停机场上空（AF_X/AF_Z 锚点；AF_Y 由 terrain_height_at 惰性初始化），
-#     near=1 / far=60000 与 index.html 相机构造值一致。
-#   · Player Node3D 桩（scripts/flight/player_stub.gd）携带 flight_model.gd——暂无视觉模型。
-# headless 安全：无 await、无渲染依赖查询；`--headless --quit --path godot` 可完整跑 _ready。
-# P2（HUD/武器）在本场景上继续搭建。
+# main.gd — scenes/main.tscn 根脚本（P2a-1 视觉集成）。
+#   · 地形：scripts/visual/terrain_visual.gd 构建 N² 非索引网格（上游 R=42000、
+#     |u|^2.6 中心加密、每面法线、顶点色 terrain_color_at、UV x/620）+
+#     512² 程序化细节纹理（albedo_texture）+ emissive 0x0a1a14（上游 MeshLambertMaterial）。
+#     headless 实测 352² 构建 9.9s > 3s 目标 → 默认 129²；YUKIKAZE_TERRAIN_GRID 覆盖。
+#   · 天空穹顶：scripts/visual/sky_dome.gd（bloody_road.gdshader，跟随相机平移）。
+#   · 云海：scripts/visual/sea_clouds.gd（26 个 Sprite3D）。
+#   · 光照/雾（上游近似，记录于 README）：DirectionalLight3D（上游 sun 位置
+#     (-400,900,-600) 白 1.0）+ WorldEnvironment 背景色 0x103f34（上游
+#     setClearColor）+ 环境光近似上游 HemisphereLight(0xcfe8ff/1.2) + 雾近似
+#     上游线性 Fog(0x103f34, 6000, 30000)（Godot 4 雾为指数高度雾，密度近似）。
+#   · P1b 保留：Camera3D 机场悬停位、Player 桩（scripts/flight/player_stub.gd）。
+#   · 截图钩子（共享基础设施）：`--` 后自定义参数
+#       YUKIKAZE_SHOT=<abs.png>          捕获路径（必需才启用捕获）
+#       YUKIKAZE_SHOT_FRAMES=<n>         第 n 帧捕获（默认 90）
+#       YUKIKAZE_TERRAIN_GRID=<n>        网格单元数覆盖（默认 129；
+#                                        亦读环境变量 YUKIKAZE_TERRAIN_GRID）
+#     运行（窗口模式，非 headless）：
+#       godot.exe --path <godot> -- "YUKIKAZE_SHOT=C:\...\shot.png" "YUKIKAZE_SHOT_FRAMES=120"
 extends Node3D
 
 const Terrain := preload("res://scripts/flight/terrain.gd")
+const TerrainVisual := preload("res://scripts/visual/terrain_visual.gd")
+const SkyDomeMod := preload("res://scripts/visual/sky_dome.gd")
+const SeaCloudsMod := preload("res://scripts/visual/sea_clouds.gd")
 
-const GRID_N := 129                  # 129² 网格（128×128 单元，步距 375 m）
-const GRID_HALF := 24000.0
+const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
+                                           # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
+const R_EXTENT := 42000.0                  # 上游 R=42000（起伏延伸到雾内）
+const SHOT_FRAMES_DEFAULT := 90
 
 @onready var _terrain_mi: MeshInstance3D = $TerrainMesh
 @onready var _camera: Camera3D = $Camera3D
 
+var _grid_n := GRID_DEFAULT
+var _grid_from_arg := false
+var _fog_off := false
+var _nosky := false
+var _noclouds := false
+var _dbg_red := false
+var _noterrain := false
+var _cam_top := false
+var _prodbox := false
+var _cull_test := false
+var _shot_path := ""
+var _shot_frames := 0
+var _shot_pending := false
+var _sky: MeshInstance3D
+var _sky_state := {"t": 0.0}
+
 func _ready() -> void:
-	_build_terrain()
+	_parse_shot_args(OS.get_cmdline_user_args(), OS.get_environment("YUKIKAZE_TERRAIN_GRID"))
+	_build_world()
 	_place_camera()
 
-func _build_terrain() -> void:
-	var step := (GRID_HALF * 2.0) / float(GRID_N - 1)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for iz in GRID_N - 1:
-		for ix in GRID_N - 1:
-			var x0 := -GRID_HALF + float(ix) * step
-			var z0 := -GRID_HALF + float(iz) * step
-			var x1 := x0 + step
-			var z1 := z0 + step
-			var p00 := Vector3(x0, Terrain.terrain_height_at(x0, z0), z0)
-			var p10 := Vector3(x1, Terrain.terrain_height_at(x1, z0), z0)
-			var p01 := Vector3(x0, Terrain.terrain_height_at(x0, z1), z1)
-			var p11 := Vector3(x1, Terrain.terrain_height_at(x1, z1), z1)
-			# 绕序与 index.html 地形网格一致（朝上）：(p00,p10,p11) / (p00,p11,p01)
-			st.add_vertex(p00)
-			st.add_vertex(p10)
-			st.add_vertex(p11)
-			st.add_vertex(p00)
-			st.add_vertex(p11)
-			st.add_vertex(p01)
-	st.generate_normals()             # 顶点不共享 → 每顶点法线 = 单面法线 → 平面着色
-	# 4.8 实证：SurfaceTool.commit() 直接返回 ArrayMesh（含完整表面格式），
-	# 无需 add_surface_from_arrays（该入口要求 7 槽 Array，收 ArrayMesh 会报 ARRAY_MAX 错）。
-	var am: ArrayMesh = st.commit()
+## 参数解析（纯函数化以便 scene_test 注入伪参数）。
+func _parse_shot_args(args: PackedStringArray, env_grid: String) -> void:
+	var frames := -1
+	for a in args:
+		if a.begins_with("YUKIKAZE_SHOT="):
+			_shot_path = a.substr("YUKIKAZE_SHOT=".length())
+		elif a.begins_with("YUKIKAZE_SHOT_FRAMES="):
+			frames = int(a.substr("YUKIKAZE_SHOT_FRAMES=".length()))
+		elif a.begins_with("YUKIKAZE_TERRAIN_GRID="):
+			_grid_n = maxi(16, int(a.substr("YUKIKAZE_TERRAIN_GRID=".length())))
+			_grid_from_arg = true
+		elif a == "YUKIKAZE_FOG=0":
+			_fog_off = true
+		elif a == "YUKIKAZE_CULLTEST=1":
+			_cull_test = true
+		elif a == "YUKIKAZE_PRODBOX=1":
+			_prodbox = true
+		elif a == "YUKIKAZE_CAM_TOP=1":
+			_cam_top = true
+		elif a == "YUKIKAZE_NOTERRAIN=1":
+			_noterrain = true
+		elif a == "YUKIKAZE_DEBUG_RED=1":
+			_dbg_red = true
+		elif a == "YUKIKAZE_NOCLOUDS=1":
+			_noclouds = true
+		elif a == "YUKIKAZE_NOSKY=1":
+			_nosky = true
+	if not _grid_from_arg and env_grid.is_valid_int():
+		_grid_n = maxi(16, int(env_grid))
+	if _shot_path != "":
+		_shot_frames = frames if frames > 0 else SHOT_FRAMES_DEFAULT
+		_shot_pending = true
+
+func _build_world() -> void:
+	print("[main] stage: terrain begin")
+	var t0 := Time.get_ticks_msec()
+	var am := TerrainVisual.build_terrain_mesh(_grid_n, R_EXTENT)
+	var build_ms := Time.get_ticks_msec() - t0
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.129, 0.275, 0.235)   # 深青灰军绿族（index.html 地形色 0x24473c 同族）
+	mat.albedo_color = Color(1, 1, 1, 1)
+	mat.vertex_color_use_as_albedo = not _dbg_red       # 上游 vertexColors: true
+	if _dbg_red:
+		mat.albedo_color = Color(1, 0, 0, 1)
+		mat.albedo_texture = null
+		mat.emission_enabled = false
+	mat.albedo_texture = TerrainVisual.build_detail_texture()   # 上游 map: tex（512² 平铺）
 	mat.roughness = 1.0
-	am.surface_set_material(0, mat)
-	_terrain_mi.mesh = am
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED if _cull_test else BaseMaterial3D.CULL_BACK
+	mat.emission_enabled = true                           # 上游 emissive: 0x0a1a14
+	mat.emission = Color(0x0a / 255.0, 0x1a / 255.0, 0x14 / 255.0, 1.0)
+	if not _noterrain:
+		am.surface_set_material(0, mat)                       # 4.8 实证教训：漏此行 → 默认白材质
+		_terrain_mi.mesh = am
+	print("[terrain_visual] grid=%d tris=%d verts=%d build_ms=%d" % [
+		_grid_n, 2 * _grid_n * _grid_n, (_grid_n + 1) * (_grid_n + 1), build_ms])
+	# 天空穹顶 + 云海
+	print("[main] stage: sky begin")
+	if not _nosky:
+		_sky = SkyDomeMod.build_sky_dome()
+		add_child(_sky)
+	print("[main] stage: sky done (nosky=", _nosky, ")")
+	if not _noclouds:
+		add_child(SeaCloudsMod.build_sea_clouds())
+	print("[main] stage: clouds done (noclouds=", _noclouds, ")")
+	if _prodbox:
+		var box := MeshInstance3D.new()
+		box.name = "ProdBox"
+		var bm := BoxMesh.new()
+		bm.size = Vector3(400, 400, 400)
+		box.mesh = bm
+		var bmats := StandardMaterial3D.new()
+		bmats.albedo_color = Color(1, 0, 0, 1)
+		box.material_override = bmats
+		box.position = Vector3(Terrain.AF_X, 1200, Terrain.AF_Z + 800)
+		add_child(box)
+	# 光照：上游 sun DirectionalLight(白 1.0) @ (-400,900,-600)；hemi 以环境光近似
+	var sun := DirectionalLight3D.new()
+	sun.name = "Sun"
+	sun.position = Vector3(-400, 900, -600)
+	sun.look_at_from_position(Vector3(-400, 900, -600), Vector3.ZERO, Vector3.UP)   # 入树前可用（look_at 需 in-tree）
+	sun.light_energy = 1.2
+	add_child(sun)
+	# 环境：背景色 = 上游 setClearColor(0x103f34)；雾近似线性 Fog(6000,30000)
+	var we := WorldEnvironment.new()
+	we.name = "WorldEnvironment"
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0x10 / 255.0, 0x3f / 255.0, 0x34 / 255.0, 1.0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR   # 4.8 枚举实证（AMBIENT_SOURCE_BG/COLOR/SKY/DISABLED）
+	env.ambient_light_color = Color(0xcf / 255.0, 0xe8 / 255.0, 0xff / 255.0, 1.0)  # hemi 天色 0xcfe8ff
+	env.ambient_light_energy = 1.2
+	env.fog_enabled = not _fog_off
+	env.fog_light_color = env.background_color
+	env.fog_density = 0.0001                              # ≈ 线性雾远端 30000（近似，记录）
+	we.environment = env
+	add_child(we)
+	print("[main] stage: env done")
 
 func _place_camera() -> void:
-	# 机场锚点上方 600 m、跑道进近端方向 1400 m，看向机场中心
+	# 机场锚点上方 600 m、进近端方向 1400 m（P1b 保留）
 	_camera.near = 1.0
 	_camera.far = 60000.0
-	_camera.position = Vector3(Terrain.AF_X, Terrain.af_y + 600.0, Terrain.AF_Z + 1400.0)
-	_camera.look_at(Vector3(Terrain.AF_X, Terrain.af_y, Terrain.AF_Z), Vector3.UP)
+	_camera.position = Vector3(Terrain.AF_X, 6000.0, Terrain.AF_Z) if _cam_top else Vector3(Terrain.AF_X, Terrain.af_y + 600.0, Terrain.AF_Z + 1400.0)
+	_camera.look_at(Vector3(Terrain.AF_X, Terrain.af_y - 5000.0, Terrain.AF_Z), Vector3.UP) if _cam_top else _camera.look_at(Vector3(Terrain.AF_X, Terrain.af_y, Terrain.AF_Z), Vector3.UP)
+
+func _process(delta: float) -> void:
+	if _sky:
+		SkyDomeMod.update_for_frame(_sky, _camera, delta, _sky_state)
+	if _shot_pending:
+		_shot_frames -= 1
+		if _shot_frames <= 0:
+			_shot_pending = false
+			print("[dbg] dome_pos=", _sky.global_position if _sky else null,
+				" cam_pos=", _camera.global_position,
+				" terrain_mesh=", _terrain_mi.mesh != null,
+				" terrain_mat=", (_terrain_mi.mesh as ArrayMesh).surface_get_material(0) if _terrain_mi.mesh else null)
+			await RenderingServer.frame_post_draw
+			var vp := get_viewport()
+			var tex := vp.get_texture()
+			if tex:
+				var img := tex.get_image()
+				if img:
+					img.save_png(_shot_path)
+					print("YUKIKAZE_SHOT_SAVED=", _shot_path)
+			get_tree().quit(0)

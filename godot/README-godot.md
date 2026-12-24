@@ -111,6 +111,42 @@ functionSourceHashes 对比已提交 meta **0/34 差异**；terrain_ref/flight_r
   迭代的 float32 平衡误差 ~6 ulp（实测 0.00586@10526）——测试收敛容差须按 ulp 计，
   不能用 1e-3 级别的数学容差。
 
+## P2a-1 — terrain visuals + sky + sea clouds + screenshot hook (DONE, 3/3 headless tests green)
+
+`scripts/visual/` — `terrain_visual.gd`（terrainColorAt 1:1 → `terrain_color_at()` Color 移植；
+512² 程序化细节纹理 = 上游 Canvas 绘制移植：砂糖颗粒/等高线/裂纹/战术网格，固定种子 xorshift32
+（上游 Math.random 非确定 → 可复现截图）；`build_terrain_mesh()`：上游 R=42000、|u|^2.6 中心加密、
+非索引 2×N² 三角形、每面法线、顶点色+外围淡入雾色、UV=x/620）、`sky_dome.gd`（SphereMesh r=3800
++ `shaders/bloody_road.gdshader` 1:1 GLSL 移植，跟随相机仅平移）、`sea_clouds.gd`（128² 径向渐变
+贴图 + 26 个 Sprite3D，上游位置/尺度/透明度范围）。`scripts/main.gd` 集成：光照/环境近似上游
+（sun DirectionalLight3D @(-400,900,-600)；HemisphereLight→AMBIENT_SOURCE_COLOR 0xcfe8ff×1.2；
+线性 Fog(6000,30000)→指数雾 density 0.0001 近似；setClearColor 0x103f34→BG_COLOR）。
+
+**截图钩子**（共享基础设施，`--` 后自定义参数）：
+`YUKIKAZE_SHOT=<abs.png>`（必需才捕获）、`YUKIKAZE_SHOT_FRAMES=<n>`（默认 90）、
+`YUKIKAZE_TERRAIN_GRID=<n>`（亦读同名环境变量）。调试开关：`YUKIKAZE_FOG=0`、
+`YUKIKAZE_NOSKY=1`、`YUKIKAZE_NOCLOUDS=1`、`YUKIKAZE_NOTERRAIN=1`、`YUKIKAZE_CAM_TOP=1`、
+`YUKIKAZE_PRODBOX=1`、`YUKIKAZE_DEBUG_RED=1`、`YUKIKAZE_CULLTEST=1`。
+窗口模式捕获命令（Vulkan Forward+ 实证可用，RTX Spark N1X）：
+```bat
+C:\pinoeer\tools\godot\godot_console.exe --path "C:\pinoeer\自制游戏-wt\godot" -- ^
+  "YUKIKAZE_SHOT=C:\...\shot.png" "YUKIKAZE_SHOT_FRAMES=120"
+```
+headless 场景测试：`godot_console.exe --headless --path <godot> -s tests/scene_test.gd`（3/3 green）。
+
+**构建耗时实测**：352²=9.9s > 3s 目标 → 默认 129²（~1.1s）；`YUKIKAZE_TERRAIN_GRID=352`
+恢复上游密度（~10s 一次性）。
+
+**4.8 实证教训（全部经对照实验确认）**：
+- fragment() 中 `COLOR` 只读（"Constants cannot be modified"）→ 写 `ALBEDO`（unshaded 通道基色）。
+- 上游三角形绕序在 Godot 下为背面（CULL_BACK 全剔，CULL_DISABLED 对照确认）→ 发射时反转绕序、
+  法线保持朝上。
+- 漏 `surface_set_material(0, mat)` → 默认白材质（地形曾全白）。
+- `render_priority` → `sorting_offset`；`SphereMesh.segments` → `radial_segments`；
+  `Sprite3D.billboard_mode` → `billboard`（+`pixel_size=1/128` 使节点 scale=世界尺寸）；
+  `BaseMaterial3D` 抽象不可 new → `StandardMaterial3D`；`Environment.AMBIENT_LIGHT_SOURCE_*`
+  → `AMBIENT_SOURCE_*`；headless dummy renderer 与 Vulkan 均复现 COLOR 只读（非 dummy 假象）。
+
 ## P2a-2 — player model + chase camera standalone ports (DONE, 29/29 headless tests green)
 
 **独立脚本移植；main.gd/scenes 集成属后续单元**（P2a-1 期间 main.gd/场景归 yuki-unity-probe）。
@@ -155,6 +191,7 @@ functionSourceHashes 对比已提交 meta **0/34 差异**；terrain_ref/flight_r
 |---|---|---|
 | P1a | input layer (键位绑定/鼠标操控) | **DONE** — 6/6 tests, commit on loop |
 | P1b | flight model port (integrateFlightSpeed + attitude) | **DONE** — terrain+speed 1:1 ports, parity tests green, commit on loop |
+| P2a-1 | terrain visuals + sky + sea clouds + screenshot hook | **DONE** — 3/3 tests, windowed shot verified |
 | P2a-2 | player model + chase camera standalone ports | **DONE** — 29/29 tests; main.gd 集成 pending |
 | P2 | HUD + weapons | pending |
 | P3 | AI + modes | pending |
