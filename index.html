@@ -5753,17 +5753,18 @@ window.addEventListener('keydown', function(e){
   }
   /* 侦察特殊键统一到数字键位（与 FAF 的 1/2/Tab 对齐）；V/G/B/X/Z 保留为旧别名
      （X/G/B 的 Digit4/5/6 旧别名曾被上方僚机键遮蔽为死分支，已删——输入审计 B4） */
-  if (e.code === 'KeyV' || e.code === 'Digit3' || e.code === 'Numpad3'){
+  /* 侦察特殊键仅限游玩态：标题页按键不再改写对局状态（输入审计 S3/B5） */
+  if (state === 'playing' && (e.code === 'KeyV' || e.code === 'Digit3' || e.code === 'Numpad3')){
     if (e.repeat) return;
     togglePod();
     return;
   }
   if (pod.cam && (e.code === 'KeyZ' || e.code === 'KeyX' || e.code === 'Digit7' || e.code === 'Numpad7' || e.code === 'Digit8' || e.code === 'Numpad8')){
     var zin = (e.code === 'KeyZ' || e.code === 'Digit7' || e.code === 'Numpad7');
-    pod.fov = clamp(pod.fov + (zin ? -2 : 2), 22, 32);   // 真实光学变焦
+    pod.fov = clamp(pod.fov + (zin ? -2 : 2), 24, 45);   // 真实光学变焦（与 README/滚轮一致 24~45，输入审计 C4/S2）
     return;
   }
-  if (e.code === 'KeyN'){
+  if (e.code === 'KeyN' && state === 'playing'){
     if (e.repeat) return;
     FL.assist = !FL.assist;
     if (state === 'playing') addTextP(FL.assist ? '辅助回正 ON' : '自由专家姿态', 0.8, C.hud);
@@ -5772,12 +5773,12 @@ window.addEventListener('keydown', function(e){
   if (e.code === 'Backquote'){                           // ~ 召唤/脱离 跃动骑士（双模式通用）
     if (state === 'playing' && !e.repeat){ dkSummon(); return; }
   }
-  /* 僚机指令 4/5/6/9（侦察模式同样空闲）：跟随 / 自由交战 / 集火锁定 / 分散规避 */
-  if (e.code === 'Digit4' || e.code === 'Numpad4'){ setWingCmd('follow'); return; }
-  if (e.code === 'Digit5' || e.code === 'Numpad5'){ setWingCmd('free'); return; }
-  if (e.code === 'Digit6' || e.code === 'Numpad6'){ setWingCmd('focus'); return; }
-  if (e.code === 'Digit9' || e.code === 'Numpad9'){ setWingCmd('evade'); return; }
-  if (e.code === 'KeyR'){ rescueT = 1.2; return; }
+  /* 僚机指令 4/5/6/9（侦察模式同样空闲，仅游玩态）：跟随 / 自由交战 / 集火锁定 / 分散规避 */
+  if (state === 'playing' && (e.code === 'Digit4' || e.code === 'Numpad4')){ setWingCmd('follow'); return; }
+  if (state === 'playing' && (e.code === 'Digit5' || e.code === 'Numpad5')){ setWingCmd('free'); return; }
+  if (state === 'playing' && (e.code === 'Digit6' || e.code === 'Numpad6')){ setWingCmd('focus'); return; }
+  if (state === 'playing' && (e.code === 'Digit9' || e.code === 'Numpad9')){ setWingCmd('evade'); return; }
+  if (e.code === 'KeyR' && state === 'playing'){ rescueT = 1.2; return; }
   if (e.code === 'Enter' || e.code === 'Space'){
     if (state === 'menu' || state === 'over'){ MODE = 'recon'; startGame(); printModeDebug('recon'); }
     else if (state === 'paused') togglePause();
@@ -11389,7 +11390,7 @@ function resetGame(){
   dataBuf = 0; dataLost = 0; upState = 'idle'; upT = 0;
   jamAdapt = 0; jamLvl = 0; jamInterf = 0; jamGlitch = 0;
   wingCmd.mode = 'follow'; wingCmd.tgt = null; manualLockTgt = null;
-  pod.on = false; pod.cam = false;
+  pod.on = false; pod.cam = false; FL.assist = false;
   yuki.active = false; yuki.t = 0; yuki.dur = 0; yuki.cool = 0; yuki.blend = 0; yuki.mode = ''; yuki.msl = null;
   autorun.on = false; autorun.authority = 'YUKIKAZE'; autorun.state = 'PATROL_HIGH'; autorun.stateT = 0; autorun.t = 0;
   autorun.overrideT = 0; autorun.blend = 0; autorun.stickT = 0;
@@ -11464,6 +11465,7 @@ function endGame(success, reason){
 }
 function toMenu(){
   fafRestore();                                          // 从 FAF 暂停退出：先还原 recon 相机/雾/模型，防串状态
+  MODE = 'title';                                        // 复位模式：FAF→MENU 后标题键位分流与 Enter/Space 键盘重启恢复（输入审计 S4/B5）
   state = 'menu';
   syncState();
   setScreen('start');
