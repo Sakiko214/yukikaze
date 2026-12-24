@@ -14,6 +14,9 @@
  *
  * 退出码: 断言全过且零异常 -> 0, 否则 1。stdout 只输出 JSON, 进度写 stderr。
  * 环境变量: SMOKE_WAIT_MS(默认10000) SMOKE_TIMEOUT_MS(默认60000)
+ *   SMOKE_MODE=title|gameplay(默认 title; gameplay 在标题断言后点击首个模式按钮
+ *   进入游玩 ~6s, 断言零新增异常 + 单 rAF 不变量(window.AUDIT.raf 键数===1,
+ *   AUDIT 未暴露时回退: canvas 数不变 + 零异常 + 截图非纯色), 并追加 gameplay.png
  */
 const http = require('http');
 const fs = require('fs');
@@ -26,6 +29,8 @@ const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), 'yukikaze-smoke-'));
 const SHOT = path.join(SCRATCH, 'screenshot.png');
 const WAIT_MS = Number(process.env.SMOKE_WAIT_MS || 10000);
 const TIMEOUT_MS = Number(process.env.SMOKE_TIMEOUT_MS || 60000);
+const MODE = String(process.env.SMOKE_MODE || 'title').toLowerCase();
+const GAMEPLAY_WAIT_MS = Number(process.env.SMOKE_GAMEPLAY_WAIT_MS || 6000);
 const NOTE = (...a) => process.stderr.write(a.join(' ') + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -202,11 +207,59 @@ async function runAttempt(browser, flags, url) {
     shot = SHOT;
   } catch (e) { NOTE('screenshot failed: ' + e.message); }
 
+  // ---- gameplay 阶段 (SMOKE_MODE=gameplay): 点击首个模式按钮 -> 游玩 -> 不变量断言 ----
+  let gameplay = null;
+  if (MODE === 'gameplay') {
+    const exTitle = exceptions.length;
+    const clickEv = await S('Runtime.evaluate', {
+      expression: `(function(){var b=document.getElementById('btnStart');` +
+        `if(!b)b=document.querySelectorAll('button')[0];` +
+        `if(!b)return{ok:false};b.click();return{ok:true,id:b.id||''};})()`,
+      returnByValue: true,
+    });
+    const click = (clickEv.result && clickEv.result.value) || {};
+    NOTE(`gameplay: clicked id=${click.id || '(first button)'} ok=${click.ok}`);
+    await sleep(GAMEPLAY_WAIT_MS);
+    const ev2 = await S('Runtime.evaluate', {
+      expression: `(function(){var A=window.AUDIT||null;var c=document.querySelectorAll('canvas');` +
+        `return{canvasCount:c.length,rafExposed:!!(A&&A.raf),` +
+        `rafKeys:(A&&A.raf)?Object.keys(A.raf).length:-1};})()`,
+      returnByValue: true,
+    });
+    const g = (ev2.result && ev2.result.value) || {};
+    const exceptionsNew = exceptions.slice(exTitle);
+    let shot2 = null, nonUniform = null;
+    try {
+      const cap2 = await S('Page.captureScreenshot', { format: 'png' });
+      const buf = Buffer.from(cap2.data, 'base64');
+      const p2 = path.join(SCRATCH, 'gameplay.png');
+      fs.writeFileSync(p2, buf);
+      shot2 = p2;
+      nonUniform = buf.length > 20000; // 启发式: 纯色 PNG 压缩后极小
+    } catch (e) { NOTE('gameplay screenshot failed: ' + e.message); }
+    const canvasUnchanged = g.canvasCount === (asserts.canvasCount || 0);
+    const rafInvariant = g.rafExposed
+      ? g.rafKeys === 1
+      : (canvasUnchanged && exceptionsNew.length === 0 && nonUniform === true);
+    gameplay = {
+      clicked: click,
+      canvasCount: g.canvasCount,
+      canvasCountUnchanged: canvasUnchanged,
+      rafExposed: !!g.rafExposed,
+      rafKeys: g.rafKeys,
+      rafInvariant,
+      screenshotNonUniform: nonUniform,
+      exceptionsNew: exceptionsNew.map((e) => (e.description + ' ' + e.frame).slice(0, 200)).slice(0, 5),
+      screenshot: shot2,
+    };
+    NOTE(`gameplay: canvas=${g.canvasCount} rafKeys=${g.rafKeys} exposed=${g.rafExposed} newExceptions=${exceptionsNew.length}`);
+  }
+
   try { await cdp.send('Browser.close'); } catch { /* noop */ }
   cdp.close();
   await sleep(300);
   if (!proc.killed) proc.kill();
-  return { asserts, consoleCalls, exceptions, logErrors, shot };
+  return { asserts, consoleCalls, exceptions, logErrors, shot, gameplay };
 }
 
 // ---------- 5. 主流程 ----------
@@ -219,6 +272,10 @@ async function runAttempt(browser, flags, url) {
 
   const { server, port } = await serve();
   const url = `http://127.0.0.1:${port}/index.html`;
+  if (MODE !== 'title' && MODE !== 'gameplay') {
+    console.log(JSON.stringify({ fatal: 'SMOKE_MODE must be "title" or "gameplay"' }));
+    process.exit(1);
+  }
   const browser = findBrowser();
   if (!browser) { console.log(JSON.stringify({ fatal: 'no browser found (tried Edge/Chrome paths)' })); process.exit(1); }
   NOTE('browser: ' + browser);
@@ -256,9 +313,16 @@ async function runAttempt(browser, flags, url) {
   const consoleErrors = result.consoleCalls.filter((c) => c.type === 'error');
   const titleNonEmpty = String(a.title || '').length > 0;
   const webglOk = !!(a.webglContext || a.threeR128);
-  const pass = !!a.canvasExists && webglOk && titleNonEmpty && result.exceptions.length === 0;
+  const gameplayPass = result.gameplay
+    ? (result.gameplay.exceptionsNew.length === 0 && result.gameplay.rafInvariant)
+    : true;
+  const pass = !!a.canvasExists && webglOk && titleNonEmpty &&
+    result.exceptions.length === 0 && gameplayPass;
 
   const summary = {
+    mode: MODE,
+    finalPhase: MODE === 'gameplay' ? 'gameplay' : 'title',
+    gameplay: result.gameplay,
     canvasCount: a.canvasCount || 0,
     threeRevision: a.revision || null,
     consoleErrorCount: consoleErrors.length,
