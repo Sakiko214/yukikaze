@@ -648,3 +648,33 @@ salvo 弹道形态、facFireSam 走廊 130m 命中、2600m 外静默 (b) solveLe
 运行同前套件形态。既有套件全绿（scene_test 6/6 为 P2d 现态）；`--headless --import` 零告警。
 记录在案：上游 Math.random 共享流 → 本移植注入 RandomNumberGenerator（测试 seed 固定）；
 CIWS 曳光弹池与 banshee 共享 banPool（上游同）→ 本单元 ciws_bullets 数组上限 1600 同语义。
+
+## RECON-POD（侦察吊舱/扫描系统移植）
+
+`scripts/recon/pod_scan.gd`（class_name PodScan，纯逻辑 RefCounted）+ `tests/pod_scan_test.gd`（13 组断言全绿）。
+上游锚点（index.html）：pod 状态 5629、togglePod 5688-5698、FOV 键 5766-5770（±2 钳 24..45）/滚轮 11683-11685（±3）、
+每帧 pan/tilt 5883-5884（yaw ±0.85 @0.6 rad/s；pitch -1.5..-0.55 @0.7 rad/s）、podRay/scanValue/scanLabel/updateScan
+6260-6360、假回波 updateFakeEchoes ~6013-6075、yuki 解耦指向 6646-6672。
+
+### 扫描规则（1:1 移植）
+- 吊舱开：锥 = podRay（机体航向 + pod.yaw，俯仰 pod.pitch），细锥 **±10°**（dot ≥ 0.985）、距离 **≤12000 m**；
+  候选 = 敌机（alive 且 dying≤0）/友军/异常/女妖/背景女妖/天象锚点，评分 `s = d/(0.5+dot)` 取最小。
+- 吊舱关：机体前向锥 dot ≥ 0.90、距离 ≤ 2800 m（SCAN_RANGE/SCAN_DOT）。
+- 确认：同目标连续覆盖累积 `scan_t`，**≥2.0 s** 出 intel 事件：score += scanValue(type)
+  （faf 150 / JAM 机体 300 / elite 700 / anomaly 800 / special 1200 / banshee 2000 / road 600 / 其余 100）；
+  数据缓存 dataBuf += value/12（上限 100，溢出计入 dataLost）；非 faf 目标 jamAdapt += 3；scanDone++。
+- 中断：换目标/出锥/死亡 → scan_t 归零（事件 target_switch / scan_clear 作数据发出）。
+- 拟态：mimic 目标 1.2 s 内 mimicState=unknown，≥1.2 s 确认 jam/faf（jamAdapt +6/+2，radio 事件）。
+- 控制逻辑：toggle_pod（on/cam 同步、重置 yaw0/pitch-1.25/fov28）、pan_tilt、zoom_key(±2)、
+  zoom_wheel(±3)、auto_aim（yuki 解耦指向钳制）——INPUT action 已移植，本模块只消费其数值。
+- 假回波（扫描相关，随吊舱移植）：jamAdapt>25 时按 28-55 s 冷却生成 1-2 个假回波（3-6.5 km）；
+  吊舱锥内 1.2 s 确认（+80 分）；<900 m 自消散；8-15 s 寿命。seed_rng() 注入确定性。
+
+### 事件形状（数据接口）
+update_scan/update_fake_echoes 返回事件数组：`intel{type,value,label,buf_add,overflow,jam_adapt_add,
+score_add,target_id,world_text,radio{callsign,text,kind},text3d_pos}`、`mimic_confirm`、`target_switch`、
+`scan_clear`、`fake_echo_spawn/revealed/dissipated`——字段名对齐上游副作用（score/dataBuf/radio/addText）。
+
+### 运行
+`C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/pod_scan_test.gd`（exit 0 iff 全过）。
+新增 class_name 后需先 `--headless --path . --import` 刷新全局类缓存，否则测试脚本报 Identifier 未声明。
