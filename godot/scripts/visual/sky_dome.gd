@@ -6,7 +6,10 @@
 # + 跟随相机仅平移不旋转（上游只 copy position）。
 extends RefCounted
 
-const DOME_RADIUS := 3800.0
+# P2e：上游 3800 为纯背景穹顶（depthWrite/depthTest false）；移植穹顶参与深度交互，
+# 3800 面落在巡航可见地面带（13-22 km）之前 → 全遮。半径 45000 > 可见几何带
+# （fog 远端 65 km 前地形已重雾）——半径对照实验：3800 遮、30000/45000 显（截图实证）。
+const DOME_RADIUS := 45000.0
 
 static func build_sky_dome() -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -19,8 +22,14 @@ static func build_sky_dome() -> MeshInstance3D:
 	mi.mesh = sm
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/bloody_road.gdshader")
+	# P2e 穹顶深度修正（上游 parity：BackSide + depthWrite:false + depthTest:false +
+	# renderOrder:-10 = 纯背景）。4.8 实证：① ShaderMaterial 继承 Material 而非
+	# BaseMaterial3D——无 no_depth_test/depth_draw_mode 属性；② 穹顶后绘 + 深度测试开
+	# → 遮蔽 3.8 km 外地形（P2c 八组对照 + P2d NOSKY 对照）。修正：depth write 关 =
+	# shader render_mode depth_draw_never（bloody_road.gdshader 内）；depth test 失效
+	# 化 = sorting_offset 高值先绘（清屏缓冲后绘入，地形后绘以深度写覆盖穹顶 = 上游语义）。
 	mi.material_override = mat
-	mi.sorting_offset = -10
+	mi.sorting_offset = -2000
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
 

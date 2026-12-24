@@ -678,3 +678,25 @@ score_add,target_id,world_text,radio{callsign,text,kind},text3d_pos}`、`mimic_c
 ### 运行
 `C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/pod_scan_test.gd`（exit 0 iff 全过）。
 新增 class_name 后需先 `--headless --path . --import` 刷新全局类缓存，否则测试脚本报 Identifier 未声明。
+
+## P2e — dome depth fix + U6 tactical overlay (DONE, scene_test 6/6, shots verified)
+
+**穹顶深度修正**：上游 skyDome = 纯背景（BackSide + depthWrite/depthTest false + renderOrder -10）。
+4.8 实证两要点：① ShaderMaterial 继承 Material 而非 BaseMaterial3D——无 no_depth_test/
+depth_draw_mode 属性（深度写关只能走 shader render_mode depth_draw_never，bloody_road.gdshader 内）；
+② 3800 m 穹顶面落在巡航可见地面带（13-22 km）之前 → 参与深度交互即全遮（sorting_offset ±2000
+对照均无效——遮挡是几何半径问题而非排序/深度标志）。**修正**：DOME_RADIUS 3800→45000
+（> 可见几何带；fog 远端前地形已重雾），半径对照实验 3800 遮 / 30000 显 / 45000 显（截图实证）；
+sorting_offset -2000 先绘 + depth_draw_never 保留。YUKIKAZE_DOME_R 调试参数保留。
+
+**U6 战术覆盖层**：TacticalOverlay（class_name，自身即 CanvasLayer，命名 TacticalOverlayLayer）
+每帧 feed(HudData 活值快照, extras)，extras = {vp_w, vp_h, cam:{pos/forward/right/up/fov 取自
+Camera3D global_basis}, player, lock_target=msl_target, scan_target=enemies[0], kill_marks, world_texts}。
+截图实证：雷达方框+扫描线+blip+侧读数（FAF/JAM/SCAN/ALTΔ）、TERRAIN MASKING/AGL 条、
+世界锚定扫描框+「目标 DIST/ΔH」标签、锁定后 LOCK 菱形+「LOCK FAF x.x km」。
+
+**enemy_manager.gd 未落地**（scripts/ai/ 现有 enemy_ai.gd + spawn_system.gd，P3-AI-2 @6f40f36；
+git log -4 无 enemy_manager 提交）→ DEMO=3 与敌机接线 **deferred**，待 yuki-audit P3-integration。
+
+`tests/scene_test.gd` T6：穹顶 sorting_offset<0（先绘）+ shader 源含 depth_draw_never（深度写关）
++ 半径 ≥30000（遮挡修正）+ TacticalOverlayLayer 存在且收到相机基（cam.forward/fov）。

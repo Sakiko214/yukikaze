@@ -56,6 +56,7 @@ var _d2_flr := false
 var _combat: Node
 var _hud: CanvasLayer                 # HudPanel（自身即 CanvasLayer）
 var _audio: Node                      # audio_bus 实例
+var _overlay: CanvasLayer             # TacticalOverlay（U6）
 var _gtime := 0.0
 var _gload := 1.0
 var _muted := false
@@ -84,6 +85,7 @@ func _ready() -> void:
 	_setup_combat()
 	_setup_hud()
 	_setup_audio()
+	_setup_overlay()
 	_place_camera()
 
 ## 参数解析（纯函数化以便 scene_test 注入伪参数）。
@@ -147,6 +149,15 @@ func _build_world() -> void:
 	print("[main] stage: sky begin")
 	if not _nosky:
 		_sky = SkyDomeMod.build_sky_dome()
+		for _a in OS.get_cmdline_user_args():
+			if _a.begins_with("YUKIKAZE_DOME_R="):
+				var dr := float(_a.substr("YUKIKAZE_DOME_R=".length()))
+				var sm3 := SphereMesh.new()
+				sm3.radius = dr
+				sm3.height = dr * 2.0
+				sm3.rings = 20
+				sm3.radial_segments = 32
+				_sky.mesh = sm3
 		add_child(_sky)
 	print("[main] stage: sky done (nosky=", _nosky, ")")
 	if not _noclouds:
@@ -237,6 +248,12 @@ func _setup_hud() -> void:
 	p["shieldMax"] = 50.0
 	p["inv"] = 0.0
 	p["msl_regen"] = 0.0
+
+func _setup_overlay() -> void:
+	# P2e：U6 战术覆盖层（class_name TacticalOverlay，自身即 CanvasLayer）
+	_overlay = TacticalOverlay.new()
+	_overlay.name = "TacticalOverlayLayer"
+	add_child(_overlay)
 
 func _setup_audio() -> void:
 	# P2d：audio_bus——主音量默认 0.8；引擎声链启动；M 静音经 InputBus mute 动作
@@ -365,6 +382,26 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 	# HUD 快照（活值）+ feed
 	_last_hud = _hud_snapshot()
 	_hud.feed(_last_hud, _combat.radio)
+	# U6 战术覆盖层：相机基字典（pos/forward/right/up/fov）+ 活值快照 + extras
+	var b: Basis = _camera.global_basis
+	var cam: Dictionary = {
+		"pos": {"x": _camera.global_position.x, "y": _camera.global_position.y, "z": _camera.global_position.z},
+		"forward": {"x": -b.z.x, "y": -b.z.y, "z": -b.z.z},
+		"right": {"x": b.x.x, "y": b.x.y, "z": b.x.z},
+		"up": {"x": b.y.x, "y": b.y.y, "z": b.y.z},
+		"fov": float(_camera.fov),
+	}
+	var vp := get_viewport()
+	var enemies: Array = _combat.st["enemies"]
+	var extras := {
+		"vp_w": float(vp.size.x), "vp_h": float(vp.size.y),
+		"cam": cam,
+		"player": {"x": _fc_st["pos"].x, "y": _fc_st["pos"].y, "z": _fc_st["pos"].z},
+		"lock_target": _combat.st["msl_target"],
+		"scan_target": enemies[0] if enemies.size() > 0 else null,
+		"kill_marks": [], "world_texts": [],
+	}
+	_overlay.feed(_last_hud, extras)
 
 func _hud_snapshot() -> Dictionary:
 	var p: Dictionary = _combat.st["player"]

@@ -133,12 +133,43 @@ func _run_tests() -> void:
 			else:
 				_pass("T5 (HUD live snapshot spd=%d; audio engine freq=%.1f gain=%.3f)" % [
 					int(snap.get("spd", 0)), es["freq"], es["gain"]])
+	# T6 — P2e：穹顶深度修正标志 + 战术覆盖层节点与相机基接收
+	# 4.8 实证：ShaderMaterial 继承 Material（无 no_depth_test/depth_draw_mode 属性）——
+	# 深度写关 = shader 源含 depth_draw_never；深度测试失效化 = sorting_offset 先绘（>0）。
+	var dome: MeshInstance3D = main.get_node_or_null("SkyDome")
+	if dome == null or dome.material_override == null:
+		_fail("T6", "SkyDome or its material missing")
+	else:
+		var dm: ShaderMaterial = dome.material_override
+		var shader_src := ""
+		if dm.shader != null and dm.shader.resource_path != "":
+			var f := FileAccess.open(dm.shader.resource_path, FileAccess.READ)
+			if f != null:
+				shader_src = f.get_as_text()
+		var dome_r := float((dome.mesh as SphereMesh).radius) if dome.mesh is SphereMesh else 0.0
+		if dome_r < 30000.0:
+			_fail("T6", "dome radius %f < 30000 (occludes cruise terrain band)" % dome_r)
+		elif int(dome.sorting_offset) >= 0:
+			_fail("T6", "dome sorting_offset=%d expected <0 (draw-first in 4.8: lower offset = earlier)" % int(dome.sorting_offset))
+		elif not shader_src.contains("depth_draw_never"):
+			_fail("T6", "dome shader lacks depth_draw_never (depth write off)")
+		else:
+			var ov: CanvasLayer = main.get_node_or_null("TacticalOverlayLayer")
+			if ov == null:
+				_fail("T6", "TacticalOverlayLayer missing")
+			else:
+				var ex: Dictionary = ov.get("_extras")
+				var cam_b: Dictionary = ex.get("cam", {}) if not ex.is_empty() else {}
+				if ex.is_empty() or not cam_b.has("forward") or not cam_b.has("fov"):
+					_fail("T6", "overlay received no camera basis: %s" % str(ex.keys()))
+				else:
+					_pass("T6 (dome draw-first offset=%d + depth_draw_never; overlay cam basis fov=%.1f)" % [int(dome.sorting_offset), float(cam_b.get("fov", 0.0))])
 	# harness false-green guard
-	if results.size() != 5:
+	if results.size() != 6:
 		failures += 1
-		print("FAIL harness: only %d/5 tests recorded: %s" % [results.size(), str(results)])
+		print("FAIL harness: only %d/6 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (5 tests)")
+		print("ALL PASS (6 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)
