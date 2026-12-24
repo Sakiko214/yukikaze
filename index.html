@@ -130,7 +130,7 @@ var AUDIT = { l: {}, raf: {} };
  * 纯 Canvas 2D 绘制 + WebAudio 极简音效:
  *   · 不访问 DOM、不读写游戏状态、零外部依赖、不加载外部音频
  *   · 外部每帧调用 update(dt) 推进队列、draw(ctx, W, H) 绘制,自身不持有 rAF
- *   · CommonJS:const createRadio = require('./radio_system.js');
+ *   · 已内联进 index.html；经 window/globalThis.createRadio 导出（原 radio_system.js）
  * ========================================================================== */
 'use strict';
 /* ---------- 配置常量 ------------------------------------------------------- */
@@ -388,9 +388,6 @@ function createRadio() {
 
   return radio;
 }
-
-if (typeof module !== 'undefined' && typeof module.exports !== 'undefined') module.exports = createRadio;
-
 
 if (typeof globalThis !== 'undefined') globalThis.createRadio = createRadio;
 else if (typeof window !== 'undefined') window.createRadio = createRadio;
@@ -7459,7 +7456,7 @@ function updateAiFx(e, dt){
   var thr = clamp((e.spd - 240) / 160, 0, 1);          // 巡航 300 短而稳定 → 拦截/攻击/脱离 400+ 拉长变亮
   updateJetFlame(e.jetFlame, thr, dt);
 }
-function removeAiFx(e){}
+function removeAiFx(e){}   // 有意空操作：尾焰/挂架均为 e.obj 子节点，scene.remove(e.obj) 即全部清理；保留钩子语义（10 处调用）
 /* AI 规避热诱弹：复用共享 flarePool（机后散开，继承速度），JAM 导弹可被诱离 */
 function aiDropFlares(e){
   var n = 1 + Math.floor(Math.random() * 2), spawned = 0;
@@ -9895,8 +9892,7 @@ function updateSpecialJam(dt){
   }
 }
 /* ---------------- 刷兵导演：JAM 1.5~2.5s 进场（≤6）/ FAF 补位（≤6）/ 高价值事件 ---------------- */
-var director = { t: 0, jamCd: 2.0, fafCd: 4.0, eventCd: 40, eventN: 0 };
-var highJamCd = 150;                                   // （已由随机事件管理器接管）
+var director = { t: 0, fafCd: 4.0, eventCd: 40, eventN: 0 };
 function updateDirector(dt){
   director.t += dt;
   if (aiRadioCd > 0) aiRadioCd -= dt;
@@ -11377,9 +11373,8 @@ function resetGame(){
   bgBanshee = null;
   bansheeRef = null; bossRef = null; mslTarget = null; lockT = 0;
   player.scanTarget = null; player.scanT = 0; player.scanDone = 0;
-  director.t = 0; director.jamCd = 2.0; director.fafCd = 3.0; director.eventCd = 40; director.eventN = 0;
+  director.t = 0; director.fafCd = 3.0; director.eventCd = 40; director.eventN = 0;
   jamSpawnCd = 0;
-  highJamCd = rand(120, 180);
   /* 跨局状态清理：以下均在 RETRY/切模式路径验证为泄漏（startGame 已重初始化的
      score/player 位置血量/tgtCam/missionT 等不重复）。计时器类 harmless 项
      （jamInterfCd/fakeEchoCd/upGain/player.flareN）保留。 */
@@ -11660,7 +11655,6 @@ var MAX_ROLL_RATE = 2.9, MAX_PITCH_RATE = 1.15;   // 满杆角速度（rad/s）�
 var STICK_HOLD_T = 0.15, STICK_DECAY_TAU = 0.11;  // 停杆保持 0.15s 后 ~0.35s 内柔和回零（τ=0.11）
 var STICK_SMOOTH_K = 22;                          // 杆量输出轻平滑（防抖，不弱响应）
 var FAF_FOG_NEAR = 6000, FAF_FOG_FAR = 48000, RECON_FOG_NEAR = 12000, RECON_FOG_FAR = 65000;   // 线性雾（同色 0x103f34）：v4 大地形 30~50km 远山融雾
-var FAF_ALT = { warn: 160 };                       // 高度自由：仅保留地形相对低空预警阈值
 var faf = null;                                   // FAF 运行态（退出置 null）
 var fafPlayerObj = null, fafPlayerJet = null;
 var fafZoomHeld = false;
@@ -12253,215 +12247,3 @@ window.addEventListener('beforeunload', disposeAll);
 </script>
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
