@@ -605,3 +605,46 @@ vs shot_p2d.png / shot_p2d_nosky.png（HUD 活值 + 修正雾 + 地面可见）�
 `tests/scene_test.gd` T5：HudLayer 存在 + 快照活值（spd>0）+ AudioBus 存在 + 引擎状态收敛
 （102 Hz / 0.075）。窗口 DEMO=2 截图：HUD 全面板活值（HP100/SHD50/SPD1141km/h/ALT10500/
 MSL4/12/FLR127/128/通讯日志三行 WSO 播报）叠加 3D 场景。
+
+## P4-FACILITIES — ground facilities / SAM / airport CIWS port (DONE, 33/33 headless assertions green)
+
+`scripts/world/facilities.gd` — `Facilities` 纯逻辑移植（index.html 现锚点：facHash ~941 /
+FAC 常数 ~953-975 / userData 半径 ~1490-1505 / initFacilities ~1506 / afWrapD+afDistRect ~711-724 /
+SAM ~1769-1816 / facilityHitCheck+destroyFacility+updateFacilities+updateFacBullets ~1817-1990 /
+CIWS ~9327-9640）。纯逻辑 over 注入状态字典；视觉请求以数据发出（spin 角/muzzle fx/boom 参数/
+flash/heat/radio 文本在事件字段；节点生成延后集成）。
+- **设施注册**：FAC_PALETTE/FAC_BASIC/FAC_HP/FAC_KIND_NAME/FAC_SCALE 4.5/FAC_H 全量数据；
+  `make_facility` 半径契约（scanRadius 3200/2400/1800/2000/1500、jamRadius 3500、threatRadius 2600、
+  dataLinkRadius 4500）；`init_facilities` 9 座 hash 设施（facHash uint32 语义逐位复刻：
+  (i×2654435761)&2³² → ^>>13 → ×1597334677&2³² → /100000）+ 机场足迹回避（afDistRect ≥300，
+  矩形 [-350,850]×[-1850,1350]）+ 最小间距 500 + 机场 FAF 节点（comm@(300,780)/bunker@(-320,420)，
+  confirmed=true）；y = terrain_height_at(x,z)。
+- **SAM**：FAF 阵地 ×3（AF_SITE_OFFS，cd 1.0/1.7/2.4 错峰；10km；仅普通 JAM（排除 special/tutorial）；
+  4 发 salvo（管位 (±17.33/27.68, ∓36/27) 形态、vy=504 垂直爬升、turn 2.2、life 16、sam 标记）；
+  节奏 SAM_CD=4、空目标 cd=0.5。JAM 设施 facFireSam：2 发/次、fireCd rand(9,16)、玩家散布
+  ±350/±(100..350)/±350、弹速 380、池上限 FAC_BULLET_MAX=80；update_fac_bullets：玩家溅射 130m
+  （hurt 事件）、对普通 JAM 110m hp−12、≤0 非 special kill 事件。
+- **CIWS**：`solve_lead_intercept` 逐行移植——二次方程 a=vt²−vb²、b=2·dp·tv、c=|dp|²；|a|<1e-6
+  线性解 −c/b；判别式根取最小正根（>1e-4）；t≤0/>maxTOF/非有限 → null；4 次迭代重力补偿
+  （pred=tp+tv·t+½g t²（仅 y）；nt=|pred−p0|/vb；|nt−t|<1e-4 break，否则 t 半阻尼平均）。
+  `ciws_muzzle_world` 手动炮口（y+1.42s、z−1.28s、len 1.875s 沿 yaw/pitch）；
+  `ciws_pick_target` 优先级：来袭导弹（hostile ≤4.5km，威胁=d/接近率）> banTargets 白名单
+  （JAM 阵营、排除 banshee/mimic 未确认、10km 粗筛）最近 ≤5km；`update_ciws`：0.3s 节流选目标、
+  实时位置/速度同步（ref 引用语义）、射程门 180..5000、炮塔限速率 2.6/1.6 rad/s（approach_angle
+  最短角差）、实际炮管方向误差 <0.021 rad 才开火、点射 0.45s 连射/0.7s 停顿（fireCd 0.025 步进）、
+  heat +0.012/发 钳 1.2、spinVel 平滑、状态机 SEARCH/TRACK/TRACK_NOSOLUTION/ENGAGE、
+  radioCd 25s 首战通报。
+- **伤害/摧毁**：facilityHitCheck（FAF 免误伤；中心 y+FAC_H×4.5×0.27、半径 32×4.5；hp−dmg、
+  flash=0.1）；flash 线性衰减（Unit B 契约：flash−=dt）；hp≤0 → destroyFacility 事件
+  （bunker 殉爆 320m 范围 hp−80+flash 0.15+kill 判定、JAM score+500、消息文本、shake 12）。
+- **干扰塔 EW**：updateFacilities 末行 `player.jamming = anyJam`（JAM jammer 水平 4000m 内）——
+  lock/上传降级系统消费的字段契约（测试 d 断言字段本身）。
+
+`tests/facilities_test.gd` — (a) SAM 错峰 salvo 计数（4/8/4 窗口）、节奏静默、special/12km 静默、
+salvo 弹道形态、facFireSam 走廊 130m 命中、2600m 外静默 (b) solveLeadIntercept 与手算二次根
+**打印一致到 1e-9**（t=2.579447819 两态同值）、重力态 aim.y=½gt² + 迭代收敛 1e-4、背向 null、
+点射 318 发 + 弹道走廊最小距离 0.09m (c) hp/flash 衰减/摧毁事件/殉爆范围/FAF 免误伤
+(d) jamming 字段契约三态 (e) 布置 11 座 y==terrain、间距、足迹、机场节点、SAM 阵地。
+运行同前套件形态。既有套件全绿（scene_test 6/6 为 P2d 现态）；`--headless --import` 零告警。
+记录在案：上游 Math.random 共享流 → 本移植注入 RandomNumberGenerator（测试 seed 固定）；
+CIWS 曳光弹池与 banshee 共享 banPool（上游同）→ 本单元 ciws_bullets 数组上限 1600 同语义。
