@@ -279,14 +279,20 @@ function createRadio() {
   function beep(kind) {
     if (radio.muted) return;                      // 静音直接返回
     try {
-      const Ctor = typeof AudioContext !== 'undefined' ? AudioContext
-        : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null);
-      if (!Ctor) return;                          // 无音频环境
-      if (!audioCtx) audioCtx = new Ctor();       // 第一次 beep 时创建
-      const ac = audioCtx;
+      /* 优先共享主引擎音频上下文与主增益（游戏音量/静音对无线电生效）；
+         主引擎未初始化时退回私有上下文 */
+      const shared = (typeof globalThis !== 'undefined') ? globalThis.__yukikazeAudio : null;
+      let ac = (shared && shared.ctx) ? shared.ctx : null;
+      if (!ac){
+        const Ctor = typeof AudioContext !== 'undefined' ? AudioContext
+          : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null);
+        if (!Ctor) return;                          // 无音频环境
+        ac = audioCtx = new Ctor();                 // 第一次 beep 时创建
+      }
       if (ac.state === 'suspended' && ac.resume) {
         try { ac.resume(); } catch (e) { /* 忽略 */ }
       }
+      const dest = (shared && shared.master) ? shared.master : ac.destination;
       const t0 = ac.currentTime;
       const tone = (freq, at, dur, type) => {
         const osc = ac.createOscillator();
@@ -297,7 +303,7 @@ function createRadio() {
         gain.gain.linearRampToValueAtTime(0.05, at + 0.008); // 音量 0.05
         gain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
         osc.connect(gain);
-        gain.connect(ac.destination);
+        gain.connect(dest);
         osc.start(at);
         osc.stop(at + dur + 0.03);
       };
@@ -6344,10 +6350,29 @@ function ensureAudio(){
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       actx = new AC();
-      var len = Math.floor(actx.sampleRate * 0.25);
+      var len = Math.floor(actx.sampleRate * 0.7);       // bigboom noise(0.6) 需要 ≥0.6s 缓冲
       noiseBuf = actx.createBuffer(1, len, actx.sampleRate);
       var d = noiseBuf.getChannelData(0);
       for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      /* 主增益：全部音效/引擎/无线电经此 → 音量滑块、暂停压低、M 静音真正生效 */
+      masterGain = actx.createGain();
+      masterGain.gain.value = muted ? 0 : gameOpts.vol;
+      masterGain.connect(actx.destination);
+      /* 发动机低频链：锯齿波 → 低通 → 增益 → masterGain（updateEngineSound 每帧调制频率/增益） */
+      engOsc = actx.createOscillator();
+      engOsc.type = 'sawtooth';
+      engOsc.frequency.value = 46;
+      var engFilter = actx.createBiquadFilter();
+      engFilter.type = 'lowpass';
+      engFilter.frequency.value = 240;
+      engGain = actx.createGain();
+      engGain.gain.value = 0;
+      engOsc.connect(engFilter);
+      engFilter.connect(engGain);
+      engGain.connect(masterGain);
+      engOsc.start();
+      /* 无线电模块（独立脚本）共享此上下文与主增益 */
+      try{ globalThis.__yukikazeAudio = { ctx: actx, master: masterGain }; }catch(e2){}
     }
     if (actx.state === 'suspended') actx.resume();
   }catch(e){ actx = null; }
@@ -6387,6 +6412,7 @@ function sfx(k){
     case 'boom':   noise(0.22, 0.045); tone(150, 40, 0.22, 'sawtooth', 0.03); break;
     case 'bigboom':noise(0.6, 0.10); tone(110, 28, 0.6, 'sawtooth', 0.065); break;
     case 'hurt':   tone(150, 55, 0.28, 'square', 0.05); break;
+    case 'shield': tone(520, 700, 0.08, 'sine', 0.028); break;   // 护盾吸收：短促上行音
     case 'pickup': tone(520, 780, 0.08, 'square', 0.035); break;
     case 'warn':   tone(300, 290, 0.4, 'square', 0.038); toneAt(300, 290, 0.4, 'square', 0.038, 0.5); break;
     case 'msl':    tone(260, 80, 0.28, 'sawtooth', 0.026); break;
@@ -6405,11 +6431,11 @@ function setMasterVol(v, ramp){                          // 主音量（切模�
   }catch(e){}
 }
 function updateEngineSound(dt){                          // 发动机低频：随速度/加力升高
-  if (!engOsc || !engGain || muted) return;
+  if (!engOsc || !engGain) return;
   try{
     var target = 46 + (player.speed || 0) * 0.05 + (player.ab ? 26 : 0);
     engOsc.frequency.value += (target - engOsc.frequency.value) * Math.min(1, dt * 2);
-    var g = (player.alive && state === 'playing' && !photoCam.on) ? 0.045 + (player.ab ? 0.03 : 0) : 0.0;
+    var g = (player.alive && state === 'playing' && !photoCam.on && !muted) ? 0.045 + (player.ab ? 0.03 : 0) : 0.0;
     engGain.gain.value += (g - engGain.gain.value) * Math.min(1, dt * 3);
   }catch(e){}
 }
