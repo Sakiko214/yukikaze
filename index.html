@@ -87,6 +87,7 @@
       　<label>主音量 <input id="optVol" type="range" min="0" max="1" step="0.05" value="0.6" style="width:100px; vertical-align:middle"> <span id="optVolV">0.60</span></label>
       　<label>难度 <select id="optDiff" style="background:#0c1f1a; color:#bfe0d8; border:1px solid #2a5a4c"><option value="easy">简单</option><option value="normal" selected>普通</option><option value="hard">困难</option></select></label>
       　<label><input id="optHud" type="checkbox" checked> HUD 显示</label>
+      　<label><input id="optInv" type="checkbox"> 鼠标反转 Y</label>
     </div>
     <p class="fine" id="startBest"></p>
   </div>
@@ -5596,11 +5597,12 @@ var state = 'menu';
 var MODE = 'title';                                    // title | recon | faf —— 单引擎多模式状态机（标题按钮只调 setMode）
 var radio = null;                                      // 无线电对话实例（startGame 时创建）
 /* ---------------- 选项与难度（localStorage 持久化） ---------------- */
-var gameOpts = { sens: 1.0, vol: 0.6, diff: 'normal', hud: true };
+var gameOpts = { sens: 1.0, vol: 0.6, diff: 'normal', hud: true, invertY: false };
 var tutorialShown = { faf: false, recon: false };
 try{
   var _savedOpts = JSON.parse(localStorage.getItem('inkraid_opts') || 'null');
-  if (_savedOpts){ gameOpts.sens = _savedOpts.sens || 1; gameOpts.vol = _savedOpts.vol !== undefined ? _savedOpts.vol : 0.6; gameOpts.diff = _savedOpts.diff || 'normal'; gameOpts.hud = _savedOpts.hud !== false; }
+  /* sens 钳制到滑杆量程 0.5~2.5（手改/损坏的存档不再产生离群灵敏度；clamp 为顶层函数声明，已提升） */
+  if (_savedOpts){ gameOpts.sens = clamp(Number(_savedOpts.sens) || 1, 0.5, 2.5); gameOpts.vol = _savedOpts.vol !== undefined ? _savedOpts.vol : 0.6; gameOpts.diff = _savedOpts.diff || 'normal'; gameOpts.hud = _savedOpts.hud !== false; gameOpts.invertY = _savedOpts.invertY === true; }
   tutorialShown.faf = localStorage.getItem('inkraid_tut_faf') === '1';
   tutorialShown.recon = localStorage.getItem('inkraid_tut_recon') === '1';
 }catch(e){}
@@ -5823,21 +5825,28 @@ function resetMouseStick(){ mStick.rx = 0; mStick.ry = 0; mStick.x = 0; mStick.y
 window.addEventListener('mousemove', function(e){
   if (MODE !== 'faf' || state !== 'playing') return;
   if (!plLocked) return;                        // 未锁定指针：不控制（HUD 提示点击锁定）
+  var invY = (gameOpts && gameOpts.invertY) ? -1 : 1;   // 反转 Y 选项（标题页 optInv）
   if (fafLook.on){
-    fafLook.yaw -= (e.movementX || 0) * 0.0032;
-    fafLook.pitch = clamp(fafLook.pitch - (e.movementY || 0) * 0.0032, -0.9, 0.9);
+    /* 自由观察同样接入灵敏度滑块（原固定 0.0032，输入审计 D2/C3） */
+    var gf = (gameOpts ? gameOpts.sens : 1);
+    fafLook.yaw -= (e.movementX || 0) * 0.0032 * gf;
+    fafLook.pitch = clamp(fafLook.pitch - (e.movementY || 0) * 0.0032 * gf * invY, -0.9, 0.9);
     return;
   }
   if (mouseFlightFrozen()) return;              // 拍照/观察/吊舱：冻结鼠标飞行输入
   var g = (gameOpts ? gameOpts.sens : 1) * clamp(camera.fov / CAM.fov, 0.5, 1);   // 灵敏度滑块 × 开镜 FOV 比例（一次性）
   mStick.rx = clamp(mStick.rx + (e.movementX || 0) * MOUSE_SENS_X * g, -1, 1);
-  mStick.ry = clamp(mStick.ry - (e.movementY || 0) * MOUSE_SENS_Y * g, -1, 1);
+  mStick.ry = clamp(mStick.ry - (e.movementY || 0) * MOUSE_SENS_Y * g * invY, -1, 1);
   mStick.hold = STICK_HOLD_T;                   // 鼠标在动：保持累计杆量不被衰减吃掉
 });
 /* ---- Pointer Lock：点击画布锁定；ESC/失焦/切模式/释放并清零输入（防粘杆） ---- */
 document.addEventListener('pointerlockchange', function(){
   plLocked = (document.pointerLockElement === renderer.domElement);
   if (!plLocked) resetMouseStick();
+});
+document.addEventListener('pointerlockerror', function(){
+  /* 锁定被拒（浏览器策略/快速切换）不再静默：给出可操作提示（输入审计 D1） */
+  if (MODE === 'faf' && state === 'playing') addTextP('指针锁定失败 // 点击画布重试', 1.2, C.hudAmber);
 });
 stage.addEventListener('click', function(){
   if (MODE === 'faf' && state === 'playing' && !plLocked && mouseAim.on){
@@ -11490,7 +11499,10 @@ function spawnTutTarget(){                              // 教学慢速靶机（
 }
 var g_spawnTutTarget = spawnTutTarget;
 function togglePause(){
-  if (state === 'playing'){ state = 'paused'; syncState(); setScreen('pause'); setMasterVol(gameOpts.vol * 0.25, 0.3); }
+  if (state === 'playing'){
+    state = 'paused'; syncState(); setScreen('pause'); setMasterVol(gameOpts.vol * 0.25, 0.3);
+    if (document.pointerLockElement){ try{ document.exitPointerLock(); }catch(e2){} }   // 暂停页按钮需要可见指针（不依赖浏览器 Esc 解锁时序）
+  }
   else if (state === 'paused'){ state = 'playing'; syncState(); hideOverlay(); setMasterVol(gameOpts.vol, 0.3); }
 }
 
@@ -12119,15 +12131,18 @@ btnWide.addEventListener('click', function(){ landscape = !landscape; applyMode(
 /* ---------------- 选项 UI（标题页）：灵敏度/音量/难度/HUD，保存 localStorage ---------------- */
 (function(){
   var s = document.getElementById('optSens'), v = document.getElementById('optVol'),
-      d = document.getElementById('optDiff'), hd = document.getElementById('optHud');
+      d = document.getElementById('optDiff'), hd = document.getElementById('optHud'),
+      iv = document.getElementById('optInv');
   if (!s) return;
   s.value = gameOpts.sens; v.value = gameOpts.vol; d.value = gameOpts.diff; hd.checked = gameOpts.hud;
+  if (iv) iv.checked = gameOpts.invertY;
   document.getElementById('optSensV').textContent = gameOpts.sens.toFixed(1);
   document.getElementById('optVolV').textContent = gameOpts.vol.toFixed(2);
   s.addEventListener('input', function(){ gameOpts.sens = parseFloat(s.value); document.getElementById('optSensV').textContent = gameOpts.sens.toFixed(1); saveOpts(); });
   v.addEventListener('input', function(){ gameOpts.vol = parseFloat(v.value); document.getElementById('optVolV').textContent = gameOpts.vol.toFixed(2); setMasterVol(muted ? 0 : gameOpts.vol, 0.15); saveOpts(); });
   d.addEventListener('change', function(){ gameOpts.diff = d.value; saveOpts(); });
   hd.addEventListener('change', function(){ gameOpts.hud = hd.checked; hudVisible = gameOpts.hud; saveOpts(); });
+  if (iv) iv.addEventListener('change', function(){ gameOpts.invertY = iv.checked; saveOpts(); });
 })();
 function setScreen(name){
   document.getElementById('overlay').classList.add('show');
