@@ -377,6 +377,9 @@ const SCENARIOS = {
     const failures = [];
     await sess.clickBtn('btnStart');
     await sess.waitState('playing');
+    // 玩家长时间无输入会被 JAM 击坠 → state='over' 吞掉后续分支（S1 首跑 KeyX 0 次的噪声源）。
+    // inv>0 阻断全部伤害路径（hurtPlayer/bullet/missile/collide 均检 inv）；dt 衰减下覆盖整个场景。
+    await sess.evalExpr('(function(){player.inv=1e6;player.hp=player.hpMax;player.shield=player.shieldMax;return "ok";})()');
     const spies = ['togglePhotoCam', 'toggleObsCam', 'togglePod', 'tgtCamToggle', 'cycleLock',
       'dkSummon', 'autorunToggle', 'b4Toggle', 'yukiToggle', 'togglePause', 'addTextP'];
     await sess.installSpies(spies);
@@ -408,6 +411,9 @@ const SCENARIOS = {
       let before, after;
       if (t === 'spy') before = (await sess.readSpies())[target] || 0;
       else before = (await readTextSpy())[target] || 0;
+      // KeyX 双重身份：吊舱缩小时 (pod.cam 时) 被变焦分支吞掉，否则才是雪风 yukiToggle。
+      // 前面 KeyV/KeyT/KeyG 子测试会把 pod.cam 置位（自动驾驶亦可开吊舱）→ 测量前归零。
+      if (code === 'KeyX') await sess.evalExpr('(function(){pod.on=false;pod.cam=false;return "ok";})()');
       await sess.tapHold(code, 3);
       if (t === 'spy') after = (await sess.readSpies())[target] || 0;
       else after = (await readTextSpy())[target] || 0;
@@ -428,6 +434,7 @@ const SCENARIOS = {
     const failures = [];
     await sess.clickBtn('btnStart');
     await sess.waitState('playing');
+    await sess.evalExpr('(function(){player.inv=1e6;return "ok";})()');
     await sess.tap('KeyV');                       // 入吊舱: pod.on/cam=true, fov=28
     let st = await sess.readState();
     if (!st.pod.cam) failures.push('前置: KeyV 后 pod.cam=' + st.pod.cam + ' (期望 true)');
