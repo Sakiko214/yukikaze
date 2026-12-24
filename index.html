@@ -8346,6 +8346,7 @@ function aiUpdate(e, dt, foeList, isJam){
   if (e.fireT === undefined) e.fireT = rand(0.5, 1.5);
   if (e.mnvCd === undefined) e.mnvCd = 0;
   if (e.mslT === undefined) e.mslT = rand(6, 12);
+  if (e.flash > 0) e.flash -= dt;                        // 命中闪缩衰减（防永久 1.12× 放大）
   /* ---- 和平实体（随机事件编队 / UNKNOWN mimic）：只飞航线，不索敌不攻击不规避 ---- */
   if (e.peaceful){
     e.stateT += dt;
@@ -8954,6 +8955,7 @@ function dkBeamMat(){
 }
 function updateDancingKnight(e, dt){
   if (!e.obj) return;                                   // 被击落/已移除：跳过
+  if (e.flash > 0) e.flash -= dt;                        // 命中闪缩衰减
   e.stateT += dt; e.t += dt;
   if (e.laserCd > 0) e.laserCd -= dt;
   var i, f;
@@ -9341,6 +9343,7 @@ function killFriendly(e){
   e.alive = false;
   removeAiFx(e);
   if (e.obj){ scene.remove(e.obj); e.obj = null; }       // 修复：被击落友军模型残留在场景
+  if (e.beam){ scene.remove(e.beam); e.beam = null; }    // 修复：Dancing Knight 激光束残留
   boomFx(e.x, e.y, e.z, 1);
   sfx('boom');
   addText3D(e.x, e.y + 60, e.z, 'FAF 被击落', 1.4, C.hudRed);
@@ -9832,6 +9835,7 @@ function bansheeFlak(e, ph){
   sfx('shootE');
 }
 function updateBanshee(e, dt){
+  if (e.flash > 0) e.flash -= dt;                        // 命中闪缩衰减
   if (e.dying > 0){
     e.dying -= dt;
     if (Math.random() < 0.55) boomFx(e.x + rand(-1600, 1600), e.y + rand(-250, 350), e.z + rand(-3200, 3200), 3);
@@ -11382,6 +11386,9 @@ function drawTacticalHUD(ctx, W, H, D) {
     dim: '#6f9aa8',       // 钢灰青
     amber: '#ffb347',     // 加力/注意
     red: '#ff5a5a',       // 警告/锁定/击毁
+    hudRed: 'rgba(255, 107, 94, 0.95)',    // 同全局调色板 C.hudRed
+    hudAmber: 'rgba(255, 180, 84, 0.95)',  // 同全局调色板 C.hudAmber
+    cyan: '#58d6c2',      // FAF 青（与雷达 FAF 光点/青绿强调同色）
     bg: 'rgba(4,14,20,0.55)',
     grid: 'rgba(88,214,194,0.28)'
   };
@@ -11724,8 +11731,8 @@ function drawTacticalHUD(ctx, W, H, D) {
   label(dlx, dly, 'DATA BUFFER', C.dim);
   segBar(dlx, dly + 5, 120, 8, (D.buffer || 0) / 100, 10, (D.buffer || 0) >= 100 ? C.red : C.teal);
   value(dlx + 126, dly + 13, Math.round(D.buffer || 0) + '%', (D.buffer || 0) >= 100 ? C.red : C.main, 11);
-  var linkCol = D.link === 'uploading' ? C.teal : (D.link === 'slow' ? C.amber : (D.link === 'hold' ? C.dim : C.dim));
-  var linkTxt = D.link === 'uploading' ? 'UPLINK ▲ 上传中' : (D.link === 'slow' ? 'UPLINK ▼ 干扰减速' : (D.link === 'hold' ? 'UPLINK · 等待中继/高空' : 'UPLINK · 空闲'));
+  var linkCol = D.uplink === 'uploading' ? C.teal : (D.uplink === 'slow' ? C.amber : (D.uplink === 'hold' ? C.dim : C.dim));
+  var linkTxt = D.uplink === 'uploading' ? 'UPLINK ▲ 上传中' : (D.uplink === 'slow' ? 'UPLINK ▼ 干扰减速' : (D.uplink === 'hold' ? 'UPLINK · 等待中继/高空' : 'UPLINK · 空闲'));
   label(dlx, dly + 26, linkTxt, linkCol);
   if (D.lost > 0) label(dlx + 150, dly + 26, 'LOST ' + D.lost, C.red);
   /* JAM ADAPT 适应值 */
@@ -12048,7 +12055,7 @@ function buildHUDData(){
         scanOk: tcDist <= 12000 };
     })(),
     yuki: { active: yuki.active, mode: yuki.mode, blend: yuki.blend },
-    buffer: clamp(dataBuf, 0, 100), lost: dataLost, link: upState,
+    buffer: clamp(dataBuf, 0, 100), lost: dataLost, uplink: upState,
     adapt: jamAdapt, glitch: jamGlitch, interf: envI.interf, emp: envI.emp,
     relay: { dist: relay.dist, bearing: relay.bearing },
     aiDbg: aiDebug,
