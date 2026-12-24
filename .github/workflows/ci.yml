@@ -42,3 +42,39 @@ jobs:
           node-version: '22'
       - name: 输入探针 (tools/input-probe.js)
         run: node tools/input-probe.js
+
+  # Godot 无头测试门（移植线）: P1b 在途, 暂容错
+  godot:
+    runs-on: ubuntu-latest
+    continue-on-error: true # P1b 落地后移除
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下载 Godot 4.8-stable linux x86_64 并 sha512 校验
+        run: |
+          curl -sL https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip -o Godot_v4.8-stable_linux.x86_64.zip
+          curl -sL https://github.com/godotengine/godot/releases/download/4.8-stable/SHA512-SUMS.txt -o SHA512-SUMS.txt
+          grep -F "Godot_v4.8-stable_linux.x86_64.zip" SHA512-SUMS.txt | sha512sum -c -
+          unzip -q Godot_v4.8-stable_linux.x86_64.zip
+          chmod +x Godot_v4.8-stable_linux.x86_64
+          ./Godot_v4.8-stable_linux.x86_64 --version
+      - name: input_test.gd
+        run: |
+          if [ -f godot/tests/input_test.gd ]; then
+            ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s tests/input_test.gd
+          else
+            echo "skip (pending P1a)"
+          fi
+      - name: terrain_test.gd
+        run: |
+          if [ -f godot/tests/terrain_test.gd ]; then
+            ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s tests/terrain_test.gd
+          else
+            echo "skip (pending P1b)"
+          fi
+      - name: flight_test.gd
+        run: |
+          if [ -f godot/tests/flight_test.gd ]; then
+            ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s tests/flight_test.gd
+          else
+            echo "skip (pending P1b)"
+          fi
