@@ -7253,6 +7253,7 @@ function isJamSafe(e){ return e.ai === 'jam'; }
    尾焰为机体子节点，随四元数/滚转/倒飞一起转；随机体尾喷口 -Z 时焰面绕 Y 翻转 180°。 */
 var JET_TEX = null, JET_GEO2 = null;
 var _vTmpJ = new THREE.Vector3();
+var _mTmpJ = new THREE.Matrix4();                        // B15-5：喷口世界矩阵 scratch
 function initJetFlameTextures(){
   /* A. flameOuter 256×512：根部白黄→青蓝→橙红→紫红外缘→透明尖尾 + 纵向丝纹 + 轻噪声 */
   var cv = document.createElement('canvas'); cv.width = 256; cv.height = 512;
@@ -7341,7 +7342,7 @@ function attachJetFlame(group, nozzles, faction, size, dirZ){
   var jam = faction === 'jam';
   var coreCol = jam ? 0xffb7e8 : 0xc8f2ff;             // JAM 核心偏品红（结构同款）
   var plumeCol = jam ? 0xd23c6e : 0xff9a50;            // JAM 外羽流偏红
-  var ref = { parts: [], thr: 0, size: size || 1 };
+  var ref = { parts: [], thr: 0, size: size || 1, root: group };   // B15-5：实体组引用——每帧链遍历一次（原逐喷口 getWorldPosition）
   for (var i = 0; i < nozzles.length; i++){
     var grp = new THREE.Group();
     grp.position.set(nozzles[i].x, nozzles[i].y, nozzles[i].z);
@@ -7382,6 +7383,9 @@ function updateJetFlame(ref, throttle, dt){
   if (!ref) return;
   ref.thr += (clamp(throttle, 0, 1) - ref.thr) * Math.min(1, dt * 8);   // boost 平滑（≈0.15~0.25s）
   var th = ref.thr, s = ref.size, t = gtime;
+  /* B15-5：实体世界矩阵每帧更新一次，各喷口世界位置由其派生（矩阵链与原 getWorldPosition 等价） */
+  var rootG = ref.root;
+  if (rootG) rootG.updateWorldMatrix(true, false);
   for (var i = 0; i < ref.parts.length; i++){
     var p = ref.parts[i];
     var fl = 0.94 + 0.04 * Math.sin(t * 47 + p.phase) + 0.03 * Math.sin(t * 89 + p.phase * 1.7);   // ±3~6% 高频抖动
@@ -7393,7 +7397,11 @@ function updateJetFlame(ref, throttle, dt){
       p.core[k].material.opacity = 0.55 + 0.40 * th;
     }
     /* 外羽流：普通 1.0~1.4 → 加力 2.2~3.0；追尾近距略降透明度防糊屏 */
-    p.grp.getWorldPosition(_vTmpJ);
+    if (rootG){
+      p.grp.updateMatrix();
+      _mTmpJ.multiplyMatrices(rootG.matrixWorld, p.grp.matrix);
+      _vTmpJ.setFromMatrixPosition(_mTmpJ);
+    } else p.grp.getWorldPosition(_vTmpJ);
     var cd = camera.position.distanceTo(_vTmpJ);
     var odim = clamp((cd - 26) / 46, 0.62, 1);
     var ol = (1.05 + 2.05 * th) * s * fl;
@@ -8364,9 +8372,12 @@ function spawnIngress(isJam, n){
   }
   return made;
 }
+var _foesScratch = [];                                   // B15-1：友军+玩家聚合列表——模块级复用，替代每帧 concat 分配
 function updateJAM(dt){
   var i, e;
-  var foes = friendlies.concat([player]);               // 每帧一次，不在循环内分配
+  var foes = _foesScratch; foes.length = 0;
+  for (i = 0; i < friendlies.length; i++) foes.push(friendlies[i]);
+  foes.push(player);                                     // aiUpdate→aiPickFoe 只读遍历，不跨帧持有（审计确认）
   for (i = 0; i < enemies.length; i++){
     e = enemies[i];
     if (e.type === 'banshee'){ updateBanshee(e, dt); continue; }
@@ -8822,6 +8833,7 @@ function updateFxSprites(dt){
     }
   }
 }
+var _vBoomS = new THREE.Vector3();                        // B15-3：爆炸相机距离 scratch
 function boomFx(x, y, z, scale, shakeMul){
   scale = scale || 1;
   var i, n = Math.round(5 + scale * 4);
@@ -8837,8 +8849,9 @@ function boomFx(x, y, z, scale, shakeMul){
       vx: rand(-40, 40) * scale, vy: rand(10, 60) * scale, vz: rand(-40, 40) * scale,
       life: isSmoke ? rand(0.9, 1.6) : rand(0.3, 0.55), t: 0, grow: isSmoke ? 26 : 60, kind: isSmoke ? 'smoke' : 'fire' });
   }
-  /* 高空可见层：按相机距离自适应放大（10000 高度也能看到亮闪+烟柱） */
-  var distToCam = camera.position.distanceTo(new THREE.Vector3(x, y, z));
+  /* 高空可见层：按相机距离自适应放大（10000 高度也能看到亮闪+烟柱）——B15-3 scratch */
+  _vBoomS.set(x, y, z);
+  var distToCam = camera.position.distanceTo(_vBoomS);
   var farMul = clamp(distToCam / 4000, 1, 6);
   var boost = (pod.cam ? 1.5 : 1) * farMul;
   fxSpawn('flash', x, y, z, 0, 0, 0, 0.35, (180 + 120 * scale) * boost);
@@ -10120,6 +10133,7 @@ function tgtCamToggle(){
     sfx('lock');
   }
 }
+var _mLookS = new THREE.Matrix4(), _qTgtS = new THREE.Quaternion(), _vTgtS = new THREE.Vector3(), _vUpS = new THREE.Vector3(0, 1, 0);   // B15-2：每帧 4 次分配 → 模块级 scratch
 function updateTgtCam(dt){                                 // 相机位置/朝向/FOV（平滑，只动 camera）
   if (!tgtCam.on || !tgtCam.tgt) return false;
   var t = tgtCam.tgt;
@@ -10155,10 +10169,11 @@ function updateTgtCam(dt){                                 // 相机位置/朝�
   }
   var gh = terrainHeightAt(camera.position.x, camera.position.z);
   if (camera.position.y < gh + 15) camera.position.y = gh + 15;
-  /* 朝向：lookAt 四元数 slerp（0.17s 响应，防翻转/瞬跳） */
-  var mLook = new THREE.Matrix4().lookAt(camera.position, new THREE.Vector3(t.x, t.y, t.z), new THREE.Vector3(0, 1, 0));
-  var qTgt = new THREE.Quaternion().setFromRotationMatrix(mLook);
-  camera.quaternion.slerp(qTgt, Math.min(1, dt * 6));
+  /* 朝向：lookAt 四元数 slerp（0.17s 响应，防翻转/瞬跳）——B15-2 scratch */
+  _vTgtS.set(t.x, t.y, t.z);
+  _mLookS.lookAt(camera.position, _vTgtS, _vUpS);
+  _qTgtS.setFromRotationMatrix(_mLookS);
+  camera.quaternion.slerp(_qTgtS, Math.min(1, dt * 6));
   camera.up.set(0, 1, 0);
   if (Math.abs(camera.fov - tgtCam.fov) > 0.01){ camera.fov = tgtCam.fov; camera.updateProjectionMatrix(); }
   skyDome.position.copy(camera.position);
@@ -11082,13 +11097,36 @@ function drawTacticalHUD(ctx, W, H, D) {
 }
 
 /* ---------------- 战术 HUD 数据装配（只读状态变量，不改逻辑） ---------------- */
+/* B15-4：buildHUDData 对象池——rel() 接触对象与可变子对象模块级复用（按需增长、永不收缩）。
+   drawTacticalHUD 帧内消费（已核对无跨帧引用持有）。 */
+var _relPool = [], _relPoolN = 0;
+var _logPool = [], _logOut = [], _logPoolN = 0;
+var _mslWarnS = { brg: 0, dist: 0 };
+var _lockDS = { dist: 0, type: '', hpFrac: 1, lx: 0, ly: 0, lz: 0 };
+var _podDS = { fov: 0, pitchDeg: 0, scanFrac: 0, scanning: false, tgtDist: 0, tgtAltDiff: 0, tgtType: '--', mimic: null };
+var _tgtCamS = { on: false, type: '', dist: 0, altDiff: 0, relV: 0, hpFrac: 1, scanOk: false };
+function relAlloc(){
+  var o = _relPool[_relPoolN];
+  if (!o){ o = { dx: 0, dz: 0 }; _relPool[_relPoolN] = o; }
+  _relPoolN++;
+  return o;
+}
+function logAlloc(){
+  var o = _logPool[_logPoolN];
+  if (!o){ o = { text: '', warn: false, life: 0 }; _logPool[_logPoolN] = o; }
+  _logPoolN++;
+  return o;
+}
 function buildHUDData(){
+  _relPoolN = 0; _logPoolN = 0; _logOut.length = 0;
   var f = playerForward();
   var yaw = Math.atan2(f.x, f.z);
   var fc = Math.cos(yaw), fs = Math.sin(yaw);
   function rel(e){
     var dx = e.x - player.x, dz = e.z - player.z;
-    return { dx: dz * fs - dx * fc, dz: dx * fs + dz * fc };   // dx>0=右舷, dz>0=前方
+    var o = relAlloc();
+    o.dx = dz * fs - dx * fc; o.dz = dx * fs + dz * fc;   // dx>0=右舷, dz>0=前方
+    return o;
   }
   var fafPts = [], jamPts = [], i;
   for (i = 0; i < friendlies.length; i++) if (friendlies[i].alive) fafPts.push(rel(friendlies[i]));
@@ -11101,8 +11139,8 @@ function buildHUDData(){
   }
   /* JAM 干扰：假目标闪烁（短时随机红点） */
   if (jamGlitch > 0 && Math.sin(gtime * 20) > 0){
-    jamPts.push({ dx: rand(-2600, 2600), dz: rand(-2600, 2600) });
-    jamPts.push({ dx: rand(-2600, 2600), dz: rand(-2600, 2600) });
+    var _gj1 = relAlloc(); _gj1.dx = rand(-2600, 2600); _gj1.dz = rand(-2600, 2600); jamPts.push(_gj1);
+    var _gj2 = relAlloc(); _gj2.dx = rand(-2600, 2600); _gj2.dz = rand(-2600, 2600); jamPts.push(_gj2);
   }
   /* 环境/JAM 干扰：雷达噪点（位置抖动） */
   var noise = envI.interf * 55 + (jamGlitch > 0 ? 40 : 0);
@@ -11126,10 +11164,9 @@ function buildHUDData(){
     }
     if (nm0){
       var fw0 = playerForward();
-      mslWarnData = {
-        brg: Math.atan2(nm0.x - player.x, nm0.z - player.z) - Math.atan2(fw0.x, fw0.z),
-        dist: Math.sqrt(nd0)
-      };
+      _mslWarnS.brg = Math.atan2(nm0.x - player.x, nm0.z - player.z) - Math.atan2(fw0.x, fw0.z);
+      _mslWarnS.dist = Math.sqrt(nd0);
+      mslWarnData = _mslWarnS;
     }
   }
   else if (mslTarget && lockT >= 0.5 && mslTarget.alive) warn = 'lock';
@@ -11139,15 +11176,14 @@ function buildHUDData(){
     var ldx = mslTarget.x - player.x, ldy = mslTarget.y - player.y, ldz = mslTarget.z - player.z;
     var lkDist = Math.sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
     var leadT = lkDist / 900;                              // 机炮提前量：目标位置 + 目标速度 × 飞行时间
-    lockData = {
-      dist: lkDist,
-      type: mslTarget.kind ? ((mslTarget.faction === 'JAM' ? 'JAM ' : 'FAF ') + (FAC_KIND_NAME[mslTarget.kind] || '设施'))
-        : (mslTarget.hostile ? 'MSL' : (mslTarget.type === 'banshee' ? 'BANSHEE' : (mslTarget.ai === 'jam' ? 'JAM' : 'FAF'))),
-      hpFrac: mslTarget.maxHp ? clamp(mslTarget.hp / mslTarget.maxHp, 0, 1) : 1,
-      lx: mslTarget.x + (mslTarget.vx || 0) * leadT,
-      ly: mslTarget.y + (mslTarget.vy || 0) * leadT,
-      lz: mslTarget.z + (mslTarget.vz || 0) * leadT
-    };
+    _lockDS.dist = lkDist;
+    _lockDS.type = mslTarget.kind ? ((mslTarget.faction === 'JAM' ? 'JAM ' : 'FAF ') + (FAC_KIND_NAME[mslTarget.kind] || '设施'))
+      : (mslTarget.hostile ? 'MSL' : (mslTarget.type === 'banshee' ? 'BANSHEE' : (mslTarget.ai === 'jam' ? 'JAM' : 'FAF')));
+    _lockDS.hpFrac = mslTarget.maxHp ? clamp(mslTarget.hp / mslTarget.maxHp, 0, 1) : 1;
+    _lockDS.lx = mslTarget.x + (mslTarget.vx || 0) * leadT;
+    _lockDS.ly = mslTarget.y + (mslTarget.vy || 0) * leadT;
+    _lockDS.lz = mslTarget.z + (mslTarget.vz || 0) * leadT;
+    lockData = _lockDS;
   }
   var podData = null;
   if (pod.on){
@@ -11159,18 +11195,21 @@ function buildHUDData(){
       tgtAltDiff = Math.round(st.y - player.y);
       tgtType = scanLabel(st.type);
     }
-    podData = {
-      fov: pod.fov,
-      pitchDeg: Math.round(-pod.pitch * 180 / Math.PI),
-      scanFrac: player.scanT > 0 ? clamp(player.scanT / SCAN_TIME, 0, 1) : (player.scanTarget ? 1 : 0),
-      scanning: player.scanT > 0,
-      tgtDist: tgtDist, tgtAltDiff: tgtAltDiff, tgtType: tgtType, mimic: player.mimicState || null
-    };
+    _podDS.fov = pod.fov;
+    _podDS.pitchDeg = Math.round(-pod.pitch * 180 / Math.PI);
+    _podDS.scanFrac = player.scanT > 0 ? clamp(player.scanT / SCAN_TIME, 0, 1) : (player.scanTarget ? 1 : 0);
+    _podDS.scanning = player.scanT > 0;
+    _podDS.tgtDist = tgtDist; _podDS.tgtAltDiff = tgtAltDiff; _podDS.tgtType = tgtType; _podDS.mimic = player.mimicState || null;
+    podData = _podDS;
   }
-  var log = [];
+  var log = _logOut;
   for (i = texts.length - 1; i >= 0 && log.length < 3; i--){
     if (texts[i].x !== undefined) continue;
-    log.push({ text: texts[i].str, warn: texts[i].color === C.hudRed || texts[i].color === C.hudAmber, life: clamp(texts[i].life, 0, 1) });
+    var _lo = logAlloc();
+    _lo.text = texts[i].str;
+    _lo.warn = texts[i].color === C.hudRed || texts[i].color === C.hudAmber;
+    _lo.life = clamp(texts[i].life, 0, 1);
+    log.push(_lo);
   }
   var headingDeg = ((360 - yaw * 180 / Math.PI) % 360 + 360) % 360;
   var pf = playerForward();                             // 雷达本机箭头方向（与机头同向）
@@ -11202,15 +11241,19 @@ function buildHUDData(){
     lock: lockData, pod: podData, log: log,
     engOff: !!(player._grounded && !player._engOn),
     tgtCam: (function(){
-      if (!(tgtCam.on && tgtCam.tgt && tgtCam.tgt.alive)) return { on: false };
+      if (!(tgtCam.on && tgtCam.tgt && tgtCam.tgt.alive)){ _tgtCamS.on = false; return _tgtCamS; }
       var tcT = tgtCam.tgt;
       var tcDx = tcT.x - player.x, tcDy = tcT.y - player.y, tcDz = tcT.z - player.z;
       var tcDist = Math.sqrt(tcDx * tcDx + tcDy * tcDy + tcDz * tcDz) || 1;
       var tcRvx = (tcT.vx || 0) - player.vx, tcRvy = (tcT.vy || 0) - player.vy, tcRvz = (tcT.vz || 0) - player.vz;
-      return { on: true, type: tgtCamTypeLabel(tcT), dist: tcDist, altDiff: Math.round(tcT.y - player.y),
-        relV: Math.round(Math.sqrt(tcRvx * tcRvx + tcRvy * tcRvy + tcRvz * tcRvz) * 3.6),
-        hpFrac: tcT.maxHp ? clamp(tcT.hp / tcT.maxHp, 0, 1) : (tcT.hp !== undefined ? clamp(tcT.hp / 100, 0, 1) : 1),
-        scanOk: tcDist <= 12000 };
+      _tgtCamS.on = true;
+      _tgtCamS.type = tgtCamTypeLabel(tcT);
+      _tgtCamS.dist = tcDist;
+      _tgtCamS.altDiff = Math.round(tcT.y - player.y);
+      _tgtCamS.relV = Math.round(Math.sqrt(tcRvx * tcRvx + tcRvy * tcRvy + tcRvz * tcRvz) * 3.6);
+      _tgtCamS.hpFrac = tcT.maxHp ? clamp(tcT.hp / tcT.maxHp, 0, 1) : (tcT.hp !== undefined ? clamp(tcT.hp / 100, 0, 1) : 1);
+      _tgtCamS.scanOk = tcDist <= 12000;
+      return _tgtCamS;
     })(),
     yuki: { active: yuki.active, mode: yuki.mode, blend: yuki.blend },
     buffer: clamp(dataBuf, 0, 100), lost: dataLost, uplink: upState,
