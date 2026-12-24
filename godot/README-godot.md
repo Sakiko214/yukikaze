@@ -110,6 +110,10 @@ functionSourceHashes 对比已提交 meta **0/34 差异**；terrain_ref/flight_r
 - 4.8 官方构建为**单精度**（real_t=float32）：坐标 ~1e4 处 ulp ≈ 1e-3；指数平滑类
   迭代的 float32 平衡误差 ~6 ulp（实测 0.00586@10526）——测试收敛容差须按 ulp 计，
   不能用 1e-3 级别的数学容差。
+- `Array.erase_range()` 在 4.8 **不存在**（"Cannot find member erase_range in base Array"）
+  ——用 `while arr.size() > cap: arr.remove_at(0)`。
+- `Dictionary.merge(other)` 覆盖语义显式传 `merge(other, true)`（缺省参数在不同版本间有
+  歧义，P2b 测试统一显式传 true）。
 
 ## P2a-1 — terrain visuals + sky + sea clouds + screenshot hook (DONE, 3/3 headless tests green)
 
@@ -185,6 +189,47 @@ headless 场景测试：`godot_console.exe --headless --path <godot> -s tests/sc
 平价测试命令（exit 0 当且仅当全过）：
 `godot_console.exe --headless --path <godot dir> -s tests/model_test.gd`
 
+## P2b-LOGIC — weapons / ballistics / lock system standalone ports (DONE, 49/49 headless tests green)
+
+**独立逻辑类；main.gd/场景集成属后续单元。** 行为契约测试（非 JS 平价参考——上游闭包状态
+耦合过重，无既有参考数据可生成；测试头部已注明该选择）。
+
+- `scripts/combat/weapons.gd` — 纯逻辑静态类，全部状态经注入 state Dictionary（文件头含完整
+  字段契约）。移植：firePlayer（6102：双门 ±0.15、1200 m/s、r14、life 1.5、dmg 1、
+  PB_MAX=48 **软上限**——每齐射 push 2、超限仅 shift 1 → 持续射击净 +1/齐射，实测 100 齐射
+  =124）、fireMissiles（6113：n=min(2,msl)、侧 ±58/±200、初始 v=f×420+up60、turn 2.4、
+  spd 640、boost 0.2×1.02/帧）、dropFlares（6201：池 18、齐射 2~3、错开 −i×0.05、
+  flareN −1/簇、冷却 0.3、诱骗联动 3000 内 60% 丢锁）、热诱弹更新（8920：阻力
+  0.94^(60dt)、下坠 −45、life 2.6、尾迹 0.1s/枚 life 1.25）、updateBullets（8425：直线
+  无阻力；扫掠段命中 t<0.15 用出生点否则 prev→curr；JS `a||b` falsy 语义以 _js_or 复现；
+  机炮对设施 ×12；假回波 60 击穿识破；FAF 弹 vs JAM）、updateMissiles（8583）、
+  killEnemy/killFriendly/hurtPlayer、facilityHitCheck/destroyFacility、terrainLOS/mask、
+  updateFakeEchoes 逻辑核、弹药回充（5932：flare 3.5s+1、msl 7s+1 cap 12）。
+- **制导律（updateMissiles 实证）：不是比例导航**（无视线角速度项），是**速度矢量一阶滞后
+  追踪**：want=unit(tgt−m)×spd；turn=m.turn×(dist<300?2.2:1)×(1−0.55×effMask)；
+  k2=min(1,turn×dt)；v+=(want−v)×k2。无目标 vy−=60dt；boost>0 v×=1.02/帧（上游帧率依赖，
+  原样保留）。**m.life 上游从未递减**（8637 的检查是死代码；78.0/4.5 字段仅作存档）。
+  地形 LOS 0.25s 节流/弹，SAM 助推段（t<4）免检，设施目标（kind+faction）数据链免检；
+  诱弹吸引 700 内 steer 520/gain 3.5，80 内诱爆；命中 rr=30+hitR。
+- `scripts/combat/lock_system.gd` — lockCandidates（5956：1800 内敌导弹 + 锁定点屏
+  jamming 20km/ew 邻近 35km/常规 50km 内敌机/假回波/JAM 设施；吊舱锥内 dot≥0.985，
+  special 敌机豁免）、cycleLock（6082：空候选优雅清零；(indexOf+1)%len，null→首个；
+  lockT=1 即时锁定）、updateLock（6093：死亡/超距丢锁——hostile 2200/其余 50000；
+  lockT += dt×(1−0.55×envI)×(jamInterf>0?0.5:1)，上游无钳制）。
+- `tests/weapons_test.gd` — 49/49 绿（exit 0）：(a) 100 齐射有限性/软上限 124 精确/寿命过期
+  无泄漏/直线 600m@0.5s；(a2) 扫掠命中+killEnemy 序列（dying=0.8 alive 保持、score、
+  jamAdapt+5、combat_stats）；(b) 导弹对直移目标收敛——d0=7960，期望 ≈14.4s，实测
+  **12.78s  detonate**，t>2s 距离单调下降（+1m 容差），命中伤害 30（hp 1000→970）；
+  (c) 热诱弹 60s 池复用（284 枚经 18 池、flareN 0 底、回充、过期清零、诱骗 60% 丢锁）；
+  (c2) 诱弹吸引诱爆 <40 步 + 非 hostile 无视；(d) 锁定循环序确定性完备 [0,1,2,0,1]、
+  空候选/超距/吊舱锥/special 豁免/敌导弹候选；(d2) lockT 增速 1.0/0.45/0.225 每秒、
+  hostile 2200 超距丢锁、死亡丢锁；(e) terrainLOS 10 点采样/山脊遮挡、mask 曲线
+  250→1/575→0.5/900→0、雷达站 ×0.65、导弹 LOS 丢锁+统计、SAM/设施免检。
+  移植常量表在测试输出打印存档。
+
+平价测试命令（exit 0 当且仅当全过）：
+`godot_console.exe --headless --path <godot dir> -s tests/weapons_test.gd`
+
 ## Phased plan
 
 | Phase | Scope | Status |
@@ -193,13 +238,14 @@ headless 场景测试：`godot_console.exe --headless --path <godot> -s tests/sc
 | P1b | flight model port (integrateFlightSpeed + attitude) | **DONE** — terrain+speed 1:1 ports, parity tests green, commit on loop |
 | P2a-1 | terrain visuals + sky + sea clouds + screenshot hook | **DONE** — 3/3 tests, windowed shot verified |
 | P2a-2 | player model + chase camera standalone ports | **DONE** — 29/29 tests; main.gd 集成 pending |
+| P2b-LOGIC | weapons/ballistics/lock standalone logic ports | **DONE** — 49/49 behavior-contract tests; main.gd 集成 pending |
 | P2 | HUD + weapons | pending |
 | P3 | AI + modes | pending |
 | P4 | audio + facilities | pending |
 
 ## Layout
 
-- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/main.gd` = 场景根)
+- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/main.gd` = 场景根)
 - `scenes/` — `.tscn` scenes (`main.tscn` = P1b 最小可运行场景，run/main_scene)
 - `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2)
 - `tests/refs/` — 版本化地面真值（gen_ref.js + terrain/flight/meta JSON）
