@@ -8827,8 +8827,9 @@ function aiDebugPrint(dt, list){
 }
 function spawnFriendly(x, y, z){
   if (friendlies.length >= FAF_MAX + 8) return;
-  /* 出生统一 3000m 左右（地形避让保留）；活动空域上下限已解除 */
-  y = Math.max(3000 + rand(-150, 150), terrainHeightAt(x !== undefined ? x : player.x, z !== undefined ? z : player.z) + 320);
+  /* 出生高度：尊重调用方给定的 y（仅保留地形下限 +320）；未给定时默认 3000±150 */
+  if (y === undefined) y = 3000 + rand(-150, 150);
+  y = Math.max(y, terrainHeightAt(x !== undefined ? x : player.x, z !== undefined ? z : player.z) + 320);
   var e = { type: 'faf', alive: true, hp: E_TYPES.faf.hp, x: x !== undefined ? x : player.x + rand(-1200, 1200), y: y,
     z: z !== undefined ? z : player.z + rand(-1200, 1200), spd: AI_SPD, r: 14 * (E_TYPES.faf.scale || 1), t: 0, vx: 0, vy: 0, vz: -AI_SPD,
     fireT: rand(1, 3), mslT: rand(6, 12), tgt: null, state: 'patrol', stateT: 0, pt: null,
@@ -9131,8 +9132,9 @@ function spawnJAM(type, x, y, z){
   }
   if (specialJamEnt && specialJamEnt.alive && x !== undefined &&
       Math.hypot(x - specialJamEnt.x, z - specialJamEnt.z) < 10000) return null;   // 与特殊 JAM 保持 10km+
-  /* 出生统一 3000m 左右（地形避让保留）；出生后活动空域上下限已解除 */
-  y = Math.max(3000 + rand(-150, 150), terrainHeightAt(x !== undefined ? x : player.x, z !== undefined ? z : player.z) + 320);
+  /* 出生高度：尊重调用方给定的 y（仅保留地形下限 +320）；未给定时默认 3000±150 */
+  if (y === undefined) y = 3000 + rand(-150, 150);
+  y = Math.max(y, terrainHeightAt(x !== undefined ? x : player.x, z !== undefined ? z : player.z) + 320);
   var e = { type: type || 'delta', alive: true, hp: spec.hp, hpMax: spec.hp,
     x: x !== undefined ? x : player.x + rand(-2000, 2000),
     y: y,
