@@ -19,7 +19,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { spawn } = require('child_process');
+const { spawn, execSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), 'yukikaze-smoke-'));
@@ -67,11 +67,27 @@ const CANDIDATES = [
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Google/Chrome/Application/chrome.exe'),
 ];
-const findBrowser = () => CANDIDATES.find((f) => f && fs.existsSync(f));
+function findBrowser() {
+  if (process.platform === 'linux') {
+    for (const name of ['google-chrome', 'google-chrome-stable', 'chromium-browser', 'chromium']) {
+      try {
+        const p = execSync('command -v ' + name, { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim();
+        if (p && fs.existsSync(p)) return p;
+      } catch { /* 不在 PATH */ }
+    }
+    for (const p of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium-browser', '/usr/bin/chromium', '/snap/bin/chromium']) {
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  // Windows 阶梯作为回退 (linux 上这些路径通常不存在)
+  return CANDIDATES.find((f) => f && fs.existsSync(f)) || null;
+}
 
 const BASE_ARGS = [
   '--remote-debugging-port=0', '--remote-allow-origins=*', '--no-first-run',
   '--no-default-browser-check', '--mute-audio', '--window-size=1280,800', '--hide-scrollbars',
+  ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
 ];
 const ATTEMPTS = [
   ['--headless=new', '--disable-gpu', '--enable-unsafe-swiftshader'],

@@ -1,0 +1,32 @@
+name: CI
+
+# 零依赖哲学: 工作流不跑 npm install, 直接 node tools/*.js
+on:
+  push:
+    branches: [loop]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # 必需信号: 结构校验 (语法 / 零外部请求 / three r128 钉死 / LF)
+  structural:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 结构校验 (tools/check.js)
+        run: node tools/check.js
+
+  # 实验性: 无头冒烟测试 (linux 首跑, 暂不阻塞)
+  smoke:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 无头冒烟测试 (tools/smoke.js)
+        run: node tools/smoke.js
