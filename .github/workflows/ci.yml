@@ -30,3 +30,15 @@ jobs:
           node-version: '22'
       - name: 无头冒烟测试 (tools/smoke.js)
         run: node tools/smoke.js
+
+  # 输入探针: S1-S6 在修复前树上 FAIL, 暂容错
+  input:
+    runs-on: ubuntu-latest
+    continue-on-error: true # 输入修复批落地后移除（见 loop 分支 C1-C5）
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 输入探针 (tools/input-probe.js)
+        run: node tools/input-probe.js
