@@ -9330,87 +9330,111 @@ function ciwsPart(parent, geo, mat, p, r, s){
   parent.add(m);
   return m;
 }
+/* B16-1：CIWS 静态零件按材质在所属组内合并——mergeParts（仓库标准合并：toNonIndexed +
+   computeVertexNormals，块面感不变）。运动组 traverse/elevation/barrelCluster/flash 结构保留；
+   arrayG 相对 traverse 固定 → 变换烘入 traverse 后合并。elevation 仅 2 件 2 材质，合并无收益，保留。 */
+function ciwsMerger(){
+  var map = [];
+  function part(parent, geo, mat, p, r, s, baseM){
+    var i, ent = null;
+    for (i = 0; i < map.length; i++) if (map[i].parent === parent && map[i].mat === mat){ ent = map[i]; break; }
+    if (!ent){ ent = { parent: parent, mat: mat, list: [] }; map.push(ent); }
+    var m = new THREE.Matrix4();
+    var q = new THREE.Quaternion();
+    if (r) q.setFromEuler(new THREE.Euler(r[0], r[1], r[2]));
+    m.compose(new THREE.Vector3(p ? p[0] : 0, p ? p[1] : 0, p ? p[2] : 0), q,
+      new THREE.Vector3(s ? s[0] : 1, s ? s[1] : 1, s ? s[2] : 1));
+    if (baseM) m.premultiply(baseM);
+    ent.list.push({ geo: geo, m: m });
+  }
+  function finish(){
+    for (var i = 0; i < map.length; i++){
+      var e = map[i];
+      e.parent.add(new THREE.Mesh(mergeParts(e.list), e.mat));
+    }
+  }
+  return { part: part, finish: finish };
+}
 function buildCIWS(){
   var root = new THREE.Group();
   var mHull = ciwsMat(0x8d979c), mHullD = ciwsMat(0x6b757b), mHullL = ciwsMat(0xa6b0b5);
   var mSteel = ciwsMat(0x5c646c), mDark = ciwsMat(0x2b3136), mBarrel = ciwsMat(0x464d53);
   var mRadome = ciwsMat(0xd9dee1), mBrass = ciwsMat(0xc0a050);
+  var MG = ciwsMerger();
   /* 1. 甲板座圈（静态） */
-  ciwsPart(root, new THREE.CylinderGeometry(1.30, 1.44, 0.16, 36), mHullD, [0, 0.08, 0]);
-  ciwsPart(root, new THREE.TorusGeometry(1.34, 0.03, 6, 44), mSteel, [0, 0.17, 0], [Math.PI / 2, 0, 0]);
+  MG.part(root, new THREE.CylinderGeometry(1.30, 1.44, 0.16, 36), mHullD, [0, 0.08, 0]);
+  MG.part(root, new THREE.TorusGeometry(1.34, 0.03, 6, 44), mSteel, [0, 0.17, 0], [Math.PI / 2, 0, 0]);
   for (var i = 0; i < 18; i++){
     var a = i / 18 * Math.PI * 2;
-    ciwsPart(root, new THREE.CylinderGeometry(0.035, 0.035, 0.07, 6), mDark, [Math.cos(a) * 1.20, 0.19, Math.sin(a) * 1.20]);
+    MG.part(root, new THREE.CylinderGeometry(0.035, 0.035, 0.07, 6), mDark, [Math.cos(a) * 1.20, 0.19, Math.sin(a) * 1.20]);
   }
-  ciwsPart(root, new THREE.CylinderGeometry(0.98, 1.10, 0.36, 32), mHull, [0, 0.34, 0]);
-  ciwsPart(root, new THREE.CylinderGeometry(1.08, 1.02, 0.09, 36), mHullL, [0, 0.56, 0]);
-  ciwsPart(root, new THREE.BoxGeometry(0.16, 0.28, 0.52), mHullD, [1.00, 0.42, 0.52]);
+  MG.part(root, new THREE.CylinderGeometry(0.98, 1.10, 0.36, 32), mHull, [0, 0.34, 0]);
+  MG.part(root, new THREE.CylinderGeometry(1.08, 1.02, 0.09, 36), mHullL, [0, 0.56, 0]);
+  MG.part(root, new THREE.BoxGeometry(0.16, 0.28, 0.52), mHullD, [1.00, 0.42, 0.52]);
   /* 2. 回转塔（绕 Y） */
   var traverse = new THREE.Group();
   traverse.position.y = 0.60;
   root.add(traverse);
-  ciwsPart(traverse, new THREE.CylinderGeometry(0.94, 0.98, 0.10, 36), mSteel, [0, 0.05, 0]);
-  ciwsPart(traverse, new THREE.BoxGeometry(2.16, 0.62, 2.34), mHull, [0, 0.41, 0.06]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.10, 0.50, 1.62), mHullD, [-1.05, 0.44, 0.10], [0, 0.16, 0]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.10, 0.50, 1.62), mHullD, [1.05, 0.44, 0.10], [0, -0.16, 0]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.94, 0.60, 2.06), mHull, [0, 1.02, 0.12]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.90, 0.68, 0.09), mHullL, [0, 1.02, -1.01], [0.32, 0, 0]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.70, 0.20, 1.80), mHullL, [0, 1.42, 0.20]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.50, 0.52, 0.42), mHullD, [0, 0.98, 1.28]);
-  for (i = 0; i < 4; i++) ciwsPart(traverse, new THREE.BoxGeometry(0.06, 0.54, 0.46), mHull, [-0.54 + i * 0.36, 0.98, 1.28]);
-  ciwsPart(traverse, new THREE.CylinderGeometry(0.34, 0.34, 0.07, 22), mHullD, [-0.34, 1.60, 0.72]);
+  MG.part(traverse, new THREE.CylinderGeometry(0.94, 0.98, 0.10, 36), mSteel, [0, 0.05, 0]);
+  MG.part(traverse, new THREE.BoxGeometry(2.16, 0.62, 2.34), mHull, [0, 0.41, 0.06]);
+  MG.part(traverse, new THREE.BoxGeometry(0.10, 0.50, 1.62), mHullD, [-1.05, 0.44, 0.10], [0, 0.16, 0]);
+  MG.part(traverse, new THREE.BoxGeometry(0.10, 0.50, 1.62), mHullD, [1.05, 0.44, 0.10], [0, -0.16, 0]);
+  MG.part(traverse, new THREE.BoxGeometry(1.94, 0.60, 2.06), mHull, [0, 1.02, 0.12]);
+  MG.part(traverse, new THREE.BoxGeometry(1.90, 0.68, 0.09), mHullL, [0, 1.02, -1.01], [0.32, 0, 0]);
+  MG.part(traverse, new THREE.BoxGeometry(1.70, 0.20, 1.80), mHullL, [0, 1.42, 0.20]);
+  MG.part(traverse, new THREE.BoxGeometry(1.50, 0.52, 0.42), mHullD, [0, 0.98, 1.28]);
+  for (i = 0; i < 4; i++) MG.part(traverse, new THREE.BoxGeometry(0.06, 0.54, 0.46), mHull, [-0.54 + i * 0.36, 0.98, 1.28]);
+  MG.part(traverse, new THREE.CylinderGeometry(0.34, 0.34, 0.07, 22), mHullD, [-0.34, 1.60, 0.72]);
   [-0.70, 0.70].forEach(function(cx){ [-0.62, 0.96].forEach(function(cz){
-    ciwsPart(traverse, new THREE.TorusGeometry(0.085, 0.022, 6, 16), mSteel, [cx, 1.60, cz], [0, Math.PI / 2, 0]);
+    MG.part(traverse, new THREE.TorusGeometry(0.085, 0.022, 6, 16), mSteel, [cx, 1.60, cz], [0, Math.PI / 2, 0]);
   }); });
-  ciwsPart(traverse, new THREE.BoxGeometry(0.03, 0.10, 1.30), ciwsMat(0xb3402e), [-1.085, 0.86, 0.30]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.03, 0.10, 1.30), ciwsMat(0xb3402e), [1.085, 0.86, 0.30]);
+  MG.part(traverse, new THREE.BoxGeometry(0.03, 0.10, 1.30), ciwsMat(0xb3402e), [-1.085, 0.86, 0.30]);
+  MG.part(traverse, new THREE.BoxGeometry(0.03, 0.10, 1.30), ciwsMat(0xb3402e), [1.085, 0.86, 0.30]);
   for (i = 0; i < 3; i++){
-    ciwsPart(traverse, new THREE.CylinderGeometry(0.022, 0.022, 0.42, 6), mSteel, [0.64, 1.72, -0.42 + i * 0.30]);
-    ciwsPart(traverse, new THREE.CylinderGeometry(0.022, 0.022, 0.42, 6), mSteel, [-0.64, 1.72, -0.42 + i * 0.30]);
+    MG.part(traverse, new THREE.CylinderGeometry(0.022, 0.022, 0.42, 6), mSteel, [0.64, 1.72, -0.42 + i * 0.30]);
+    MG.part(traverse, new THREE.CylinderGeometry(0.022, 0.022, 0.42, 6), mSteel, [-0.64, 1.72, -0.42 + i * 0.30]);
   }
-  /* 3. 火控雷达罩 + 相控阵 */
-  ciwsPart(traverse, new THREE.CylinderGeometry(0.24, 0.30, 0.34, 18), mHullD, [0, 1.69, 0.82]);
-  ciwsPart(traverse, new THREE.CylinderGeometry(0.66, 0.70, 0.10, 30), mHullL, [0, 1.90, 0.82]);
-  ciwsPart(traverse, new THREE.SphereGeometry(0.66, 30, 18, 0, Math.PI * 2, 0, Math.PI / 2), mRadome, [0, 1.95, 0.82]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.34, 0.30, 0.22), mHullD, [0, 1.66, 0.06]);
-  var arrayG = new THREE.Group();
-  arrayG.position.set(0, 1.82, 0.06);
-  arrayG.rotation.x = 0.16;
-  traverse.add(arrayG);
-  ciwsPart(arrayG, new THREE.BoxGeometry(0.86, 0.58, 0.05), mHull, [0, 0, 0.02]);
-  ciwsPart(arrayG, new THREE.BoxGeometry(0.76, 0.48, 0.09), mHullD);
+  /* 3. 火控雷达罩 + 相控阵（arrayG 固定于 traverse → 烘入合并） */
+  MG.part(traverse, new THREE.CylinderGeometry(0.24, 0.30, 0.34, 18), mHullD, [0, 1.69, 0.82]);
+  MG.part(traverse, new THREE.CylinderGeometry(0.66, 0.70, 0.10, 30), mHullL, [0, 1.90, 0.82]);
+  MG.part(traverse, new THREE.SphereGeometry(0.66, 30, 18, 0, Math.PI * 2, 0, Math.PI / 2), mRadome, [0, 1.95, 0.82]);
+  MG.part(traverse, new THREE.BoxGeometry(0.34, 0.30, 0.22), mHullD, [0, 1.66, 0.06]);
+  var mAg = new THREE.Matrix4().compose(new THREE.Vector3(0, 1.82, 0.06),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0, 0)), new THREE.Vector3(1, 1, 1));
+  MG.part(traverse, new THREE.BoxGeometry(0.86, 0.58, 0.05), mHull, [0, 0, 0.02], null, null, mAg);
+  MG.part(traverse, new THREE.BoxGeometry(0.76, 0.48, 0.09), mHullD, null, null, null, mAg);
   for (var rr = 0; rr < 5; rr++) for (var cc = 0; cc < 7; cc++)
-    ciwsPart(arrayG, new THREE.BoxGeometry(0.072, 0.072, 0.022), mSteel, [-0.27 + cc * 0.09, -0.18 + rr * 0.09, -0.058]);
-  ciwsPart(traverse, new THREE.SphereGeometry(0.145, 18, 14), mRadome, [-0.72, 1.76, 0.28]);
+    MG.part(traverse, new THREE.BoxGeometry(0.072, 0.072, 0.022), mSteel, [-0.27 + cc * 0.09, -0.18 + rr * 0.09, -0.058], null, null, mAg);
+  MG.part(traverse, new THREE.SphereGeometry(0.145, 18, 14), mRadome, [-0.72, 1.76, 0.28]);
   /* 4. 弹箱与供弹 */
-  ciwsPart(traverse, new THREE.BoxGeometry(0.60, 0.80, 1.05), mHullD, [-1.30, 0.50, 0.30]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.64, 0.07, 1.09), mHullL, [-1.30, 0.93, 0.30]);
-  for (i = 0; i < 6; i++) ciwsPart(traverse, new THREE.CylinderGeometry(0.026, 0.026, 0.14, 8), mBrass, [-1.30, 0.99, -0.10 + i * 0.14]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.24, 1.00, 0.30), mHullD, [-1.14, 1.28, 0.06]);
+  MG.part(traverse, new THREE.BoxGeometry(0.60, 0.80, 1.05), mHullD, [-1.30, 0.50, 0.30]);
+  MG.part(traverse, new THREE.BoxGeometry(0.64, 0.07, 1.09), mHullL, [-1.30, 0.93, 0.30]);
+  for (i = 0; i < 6; i++) MG.part(traverse, new THREE.CylinderGeometry(0.026, 0.026, 0.14, 8), mBrass, [-1.30, 0.99, -0.10 + i * 0.14]);
+  MG.part(traverse, new THREE.BoxGeometry(0.24, 1.00, 0.30), mHullD, [-1.14, 1.28, 0.06]);
   /* 5. 前伸炮架 */
-  ciwsPart(traverse, new THREE.BoxGeometry(0.16, 1.00, 0.58), mHullD, [-0.52, 1.02, -1.22]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.16, 1.00, 0.58), mHullD, [0.52, 1.02, -1.22]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.20, 0.16, 0.30), mHullD, [0, 0.58, -1.26]);
-  /* 6. 俯仰组（绕 X） */
+  MG.part(traverse, new THREE.BoxGeometry(0.16, 1.00, 0.58), mHullD, [-0.52, 1.02, -1.22]);
+  MG.part(traverse, new THREE.BoxGeometry(0.16, 1.00, 0.58), mHullD, [0.52, 1.02, -1.22]);
+  MG.part(traverse, new THREE.BoxGeometry(1.20, 0.16, 0.30), mHullD, [0, 0.58, -1.26]);
+  /* 6. 俯仰组（绕 X）——2 件 2 材质，合并无收益，保留独立网格 */
   var elevation = new THREE.Group();
   elevation.position.set(0, 1.42, -1.28);
   traverse.add(elevation);
   ciwsPart(elevation, new THREE.CylinderGeometry(0.115, 0.115, 1.06, 18), mSteel, [0, 0, 0], [0, 0, Math.PI / 2]);
   ciwsPart(elevation, new THREE.BoxGeometry(0.46, 0.42, 1.16), mHull, [0, -0.02, 0.46]);
-  /* 7. 转管炮（绕 Z 旋转） */
+  /* 7. 转管炮（绕 Z 旋转）——静态零件按材质合并 */
   var barrelCluster = new THREE.Group();
   elevation.add(barrelCluster);
   var N_BARREL = 7, BARREL_R = 0.168, BARREL_LEN = 2.15, BARREL_Z = -0.80, MUZZLE_Z = BARREL_Z - BARREL_LEN / 2;
-  ciwsPart(barrelCluster, new THREE.CylinderGeometry(0.058, 0.058, 2.44, 12), mSteel, [0, 0, BARREL_Z], [Math.PI / 2, 0, 0]);
+  MG.part(barrelCluster, new THREE.CylinderGeometry(0.058, 0.058, 2.44, 12), mSteel, [0, 0, BARREL_Z], [Math.PI / 2, 0, 0]);
   for (i = 0; i < N_BARREL; i++){
     var ba = i / N_BARREL * Math.PI * 2;
     var bx = Math.cos(ba) * BARREL_R, by = Math.sin(ba) * BARREL_R;
-    ciwsPart(barrelCluster, new THREE.CylinderGeometry(0.054, 0.062, BARREL_LEN, 12), mBarrel, [bx, by, BARREL_Z], [Math.PI / 2, 0, 0]);
-    ciwsPart(barrelCluster, new THREE.CylinderGeometry(0.070, 0.064, 0.14, 12), mSteel, [bx, by, MUZZLE_Z + 0.07], [Math.PI / 2, 0, 0]);
+    MG.part(barrelCluster, new THREE.CylinderGeometry(0.054, 0.062, BARREL_LEN, 12), mBarrel, [bx, by, BARREL_Z], [Math.PI / 2, 0, 0]);
+    MG.part(barrelCluster, new THREE.CylinderGeometry(0.070, 0.064, 0.14, 12), mSteel, [bx, by, MUZZLE_Z + 0.07], [Math.PI / 2, 0, 0]);
   }
-  ciwsPart(barrelCluster, new THREE.TorusGeometry(BARREL_R + 0.012, 0.052, 8, 28), mSteel, [0, 0, -1.42]);
-  ciwsPart(barrelCluster, new THREE.TorusGeometry(BARREL_R + 0.012, 0.052, 8, 28), mSteel, [0, 0, 0.10]);
-  ciwsPart(barrelCluster, new THREE.CylinderGeometry(0.15, 0.15, 0.50, 18), mDark, [0, 0, 0.52], [Math.PI / 2, 0, 0]);
+  MG.part(barrelCluster, new THREE.TorusGeometry(BARREL_R + 0.012, 0.052, 8, 28), mSteel, [0, 0, -1.42]);
+  MG.part(barrelCluster, new THREE.TorusGeometry(BARREL_R + 0.012, 0.052, 8, 28), mSteel, [0, 0, 0.10]);
+  MG.part(barrelCluster, new THREE.CylinderGeometry(0.15, 0.15, 0.50, 18), mDark, [0, 0, 0.52], [Math.PI / 2, 0, 0]);
   /* 8. 炮口焰（隐藏） */
   var flash = new THREE.Group();
   flash.position.set(0, 0, MUZZLE_Z - 0.06);
@@ -9423,6 +9447,7 @@ function buildCIWS(){
   fCone.rotation.x = -Math.PI / 2;
   fCone.position.z = -0.55;
   flash.add(fCone);
+  MG.finish();
   root.scale.setScalar(CIWS_SCALE);
   return { root: root, traverse: traverse, elevation: elevation, barrelCluster: barrelCluster, flash: flash, mats: [fMat, fMat2] };
 }
