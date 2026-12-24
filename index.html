@@ -11287,7 +11287,7 @@ function initClouds(){
 }
 
 /* ---------------- 玩法碰撞：撞机 / 女妖部位 ---------------- */
-function collide(){
+function collide(dt){
   var i, e;
   if (player.alive && player.inv <= 0){
     for (i = 0; i < enemies.length; i++){
@@ -12449,7 +12449,7 @@ function update(dt){
       updateMissiles(dt);
       updateAnomalies(dt);
       updateRoadAnchor(dt);
-      collide();
+      collide(dt);
       updateFx(dt);
       updateTerrainGuard(dt);
       updateFacilities(dt);                             // 地面设施（雷达/干扰/SAM）
@@ -12886,7 +12886,7 @@ function updateFafWorld(dt){
   updateAwacs(dt);
   updateBullets(dt);
   updateMissiles(dt);
-  collide();
+  collide(dt);
   updateFx(dt);
   syncFafPlayerModel(dt);
   updateFacilities(dt);                                 // 地面设施（雷达/干扰/SAM）
