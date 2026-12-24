@@ -12267,6 +12267,26 @@ function resetGame(){
   director.t = 0; director.jamCd = 2.0; director.fafCd = 3.0; director.eventCd = 40; director.eventN = 0;
   jamSpawnCd = 0;
   highJamCd = rand(120, 180);
+  /* 跨局状态清理：以下均在 RETRY/切模式路径验证为泄漏（startGame 已重初始化的
+     score/player 位置血量/tgtCam/missionT 等不重复）。计时器类 harmless 项
+     （jamInterfCd/fakeEchoCd/upGain/player.flareN）保留。 */
+  dataBuf = 0; dataLost = 0; upState = 'idle'; upT = 0;
+  jamAdapt = 0; jamLvl = 0; jamInterf = 0; jamGlitch = 0;
+  wingCmd.mode = 'follow'; wingCmd.tgt = null; manualLockTgt = null;
+  pod.on = false; pod.cam = false;
+  yuki.active = false; yuki.t = 0; yuki.dur = 0; yuki.cool = 0; yuki.blend = 0; yuki.mode = ''; yuki.msl = null;
+  autorun.on = false; autorun.authority = 'YUKIKAZE'; autorun.state = 'PATROL_HIGH'; autorun.stateT = 0; autorun.t = 0;
+  autorun.overrideT = 0; autorun.blend = 0; autorun.stickT = 0;
+  autorun.threat = null; autorun.threatD = 1e18; autorun.scanTgt = null; autorun.scanD = 1e18;
+  autorun.gcas = 0; autorun.gcasT = 0; autorun.swim = ''; autorun.swimT = 0; autorun.maneuver = '';
+  autorun.flareT = 0; autorun.radioT = 0;
+  fakeEchoes.length = 0;
+  link.state = 'BUFFER'; link.sig = 0; link.relayT = 0; link.lostT = 0; link.okT = 0; link.node = '';
+  link.jammed = false; link.penalty = 0; lastLinkState = 'BUFFER';
+  relay.dist = 0; relay.bearing = 0; relay.siegeCd = 55;
+  envI.interf = 0; envI.roadDist = 99999; envI.emp = 0; envI.empCd = 50;
+  player.ab = false; player.brake = false; rescueT = 0;
+  photoCam.on = false; obsCam.on = false; restoreCam(); hudVisible = gameOpts.hud;
 }
 function startGame(banshee){
   spawnAwacs(); spawnB4();
@@ -12451,6 +12471,7 @@ stage.addEventListener('wheel', function(e){
 /* ---------------- 主循环 ---------------- */
 var perfLevel = 0, fpsAvg = 60;
 var last = performance.now();
+var frameErrSeen = Object.create(null);                 // 主循环错误边界：同签名错误只报一次
 function update(dt){
   gtime += dt;
   skyMat.uniforms.uTime.value = gtime;
@@ -12942,12 +12963,23 @@ function frame(now){
     fpsAvg = fpsAvg * 0.95 + (1 / dtRaw) * 0.05;
     perfLevel = fpsAvg < 34 ? 2 : (fpsAvg < 48 ? 1 : 0);
   }
-  /* 单引擎单循环：MODE 分支只在 update() 内部路由，渲染永远走共享 scene/camera */
-  update(dt);
-  updateCamera(dt);
-  syncScene(dt);
-  renderer.render(scene, camera);
-  if (hudVisible) drawHUD(Math.max(dt, 0.001));        // H / 选项：隐显 HUD（拍照模式）
+  /* 单引擎单循环：MODE 分支只在 update() 内部路由，渲染永远走共享 scene/camera。
+     错误边界：子系统抛错不终止主循环（rAF 已在上方重新挂起），下一帧照常渲染；
+     同签名错误仅 console.error 一次 + 屏幕一行提示。 */
+  try{
+    update(dt);
+    updateCamera(dt);
+    syncScene(dt);
+    renderer.render(scene, camera);
+    if (hudVisible) drawHUD(Math.max(dt, 0.001));        // H / 选项：隐显 HUD（拍照模式）
+  }catch(err){
+    var sig = (err && err.message) ? err.message : String(err);
+    if (!frameErrSeen.hasOwnProperty(sig)){
+      frameErrSeen[sig] = 1;
+      console.error('[frame] ' + sig, err);
+      try{ addTextP('帧异常：' + sig.slice(0, 60), 2.5, C.hudRed); }catch(e2){}
+    }
+  }
 }
 
 /* ---------------- 界面按钮 ---------------- */
