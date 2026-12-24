@@ -5693,34 +5693,39 @@ function togglePod(){
   if (state === 'playing') addTextP(pod.on ? '侦察吊舱下视 LOOKDOWN' : '追尾视角', 1.0, C.hud);
 }
 window.addEventListener('keydown', function(e){
-  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab'].indexOf(e.code) >= 0) e.preventDefault();
+  /* preventDefault 仅在游玩态生效：菜单/暂停页保留 Tab 焦点导航、Space 按钮激活、方向键调节滑杆 */
+  if (state === 'playing' && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab'].indexOf(e.code) >= 0) e.preventDefault();
   ensureAudio();
-  /* 全局镜头键（双模式，先于模式分流处理）：H 隐显 HUD · P 拍照环绕 · O 观察 · K 截图 */
+  /* 全局镜头键（双模式，先于模式分流处理）：H 隐显 HUD · P 拍照环绕 · O 观察 · K 截图
+     全部带 !e.repeat 守卫：按住不连发（输入审计 S1） */
   if (e.code === 'KeyH' && state === 'playing'){
+    if (e.repeat) return;
     hudVisible = !hudVisible;
     addTextP(hudVisible ? 'HUD 显示' : 'HUD 隐藏（拍照模式）', 0.9, C.hud);
     return;
   }
-  if (e.code === 'KeyP' && state === 'playing'){ togglePhotoCam(); return; }
-  if (e.code === 'KeyO' && state === 'playing'){ toggleObsCam(); return; }
-  if (e.code === 'KeyK' && state === 'playing' && photoCam.on){ screenshotDownload(); return; }
+  if (e.code === 'KeyP' && state === 'playing' && !e.repeat){ togglePhotoCam(); return; }
+  if (e.code === 'KeyO' && state === 'playing' && !e.repeat){ toggleObsCam(); return; }
+  if (e.code === 'KeyK' && state === 'playing' && photoCam.on && !e.repeat){ screenshotDownload(); return; }
   if (e.code === 'Escape'){
+    if (e.repeat) return;
     tgtCamForceOff('ESC');                                 // 退出目标追踪
     if (state === 'playing' || state === 'paused'){ togglePause(); return; }   // Esc = 暂停（退出经暂停页 MENU）
   }
   if (MODE === 'faf'){
     /* FAF 键位：Tab 锁定 · 1 导弹 · 2 热诱弹 · Space 机炮 · Shift 加力 · 右键开镜 · C 自由观察；V/G/B 侦察键禁用 */
-    if (e.code === 'KeyM'){ muted = !muted; if (radio) radio.muted = muted; if (state === 'playing') addTextP(muted ? '音效 OFF' : '音效 ON', 0.8, C.hud); return; }
+    if (e.code === 'KeyM' && !e.repeat){ muted = !muted; if (radio) radio.muted = muted; if (state === 'playing') addTextP(muted ? '音效 OFF' : '音效 ON', 0.8, C.hud); return; }
     if (state !== 'playing'){ keys[e.code] = true; return; }
     if (e.code === 'KeyV' || e.code === 'KeyG' || e.code === 'KeyB') return;   // 侦察专用键：禁用
-    if (e.code === 'Digit1' || e.code === 'Numpad1'){ fireMissiles(); return; }
+    if (e.code === 'Digit1' || e.code === 'Numpad1'){ if (!e.repeat) fireMissiles(); return; }
     if (e.code === 'Digit2' || e.code === 'Numpad2'){
       if (!e.repeat){ flareHeld = true; dropFlares(); }   // 按下：单次 1 簇（e.repeat 忽略）
       keys['Digit2'] = keys['Numpad2'] = true;
       return;
     }
-    if (e.code === 'KeyC'){ toggleFafLook(); return; }                          // 自由观察
+    if (e.code === 'KeyC' && !e.repeat){ toggleFafLook(); return; }             // 自由观察
     if (e.code === 'KeyF'){                                                     // 鼠标指向开关
+      if (e.repeat) return;
       mouseAim.on = !mouseAim.on;
       resetMouseStick();
       addTextP(mouseAim.on ? '鼠标控制 ON // 指针锁定' : '鼠标控制 OFF // 键盘/摇杆飞行', 1.6, C.hud);
@@ -5728,9 +5733,9 @@ window.addEventListener('keydown', function(e){
       else if (plLocked) document.exitPointerLock();
       return;
     }
-    if (e.code === 'KeyT'){ tgtCamToggle(); return; }                           // 目标追踪视角
-    if (e.code === 'Tab'){ e.preventDefault(); cycleLock(); return; }
-    if (e.code === 'Backquote' && state === 'playing'){ dkSummon(); return; }   // ~ 召唤/脱离 跃动骑士
+    if (e.code === 'KeyT' && !e.repeat){ tgtCamToggle(); return; }              // 目标追踪视角
+    if (e.code === 'Tab'){ e.preventDefault(); if (!e.repeat) cycleLock(); return; }
+    if (e.code === 'Backquote' && state === 'playing' && !e.repeat){ dkSummon(); return; }   // ~ 召唤/脱离 跃动骑士
     /* 僚机指令 4/5/6/9（FAF 空闲键）：跟随 / 自由交战 / 集火锁定 / 分散规避 */
     if (e.code === 'Digit4' || e.code === 'Numpad4'){ setWingCmd('follow'); return; }
     if (e.code === 'Digit5' || e.code === 'Numpad5'){ setWingCmd('free'); return; }
@@ -5746,8 +5751,10 @@ window.addEventListener('keydown', function(e){
     if (state === 'playing') addTextP(muted ? '音效 OFF' : '音效 ON', 0.8, C.hud);
     return;
   }
-  /* 侦察特殊键统一到数字键位（与 FAF 的 1/2/Tab 对齐）；V/G/B/X/Z 保留为旧别名 */
+  /* 侦察特殊键统一到数字键位（与 FAF 的 1/2/Tab 对齐）；V/G/B/X/Z 保留为旧别名
+     （X/G/B 的 Digit4/5/6 旧别名曾被上方僚机键遮蔽为死分支，已删——输入审计 B4） */
   if (e.code === 'KeyV' || e.code === 'Digit3' || e.code === 'Numpad3'){
+    if (e.repeat) return;
     togglePod();
     return;
   }
@@ -5757,12 +5764,13 @@ window.addEventListener('keydown', function(e){
     return;
   }
   if (e.code === 'KeyN'){
+    if (e.repeat) return;
     FL.assist = !FL.assist;
     if (state === 'playing') addTextP(FL.assist ? '辅助回正 ON' : '自由专家姿态', 0.8, C.hud);
     return;
   }
   if (e.code === 'Backquote'){                           // ~ 召唤/脱离 跃动骑士（双模式通用）
-    if (state === 'playing'){ dkSummon(); return; }
+    if (state === 'playing' && !e.repeat){ dkSummon(); return; }
   }
   /* 僚机指令 4/5/6/9（侦察模式同样空闲）：跟随 / 自由交战 / 集火锁定 / 分散规避 */
   if (e.code === 'Digit4' || e.code === 'Numpad4'){ setWingCmd('follow'); return; }
@@ -5776,17 +5784,17 @@ window.addEventListener('keydown', function(e){
     if (state !== 'playing') return;
   }
   if (state !== 'playing'){ keys[e.code] = true; return; }
-  if (e.code === 'KeyJ' || e.code === 'Digit1' || e.code === 'Numpad1'){ fireMissiles(); return; }
-  if (e.code === 'Tab'){ e.preventDefault(); cycleLock(); return; }
-  if (e.code === 'KeyT'){ tgtCamToggle(); return; }        // 目标追踪视角（侦察模式同样可用）
+  if (e.code === 'KeyJ' || e.code === 'Digit1' || e.code === 'Numpad1'){ if (!e.repeat) fireMissiles(); return; }
+  if (e.code === 'Tab'){ e.preventDefault(); if (!e.repeat) cycleLock(); return; }
+  if (e.code === 'KeyT' && !e.repeat){ tgtCamToggle(); return; }        // 目标追踪视角（侦察模式同样可用）
   if (e.code === 'KeyC' || e.code === 'Digit2' || e.code === 'Numpad2'){
     if (!e.repeat){ flareHeld = true; dropFlares(); }     // 按下：单次 1 簇（e.repeat 忽略）
     keys[e.code] = true;
     return;
   }
-  if (e.code === 'KeyX' || e.code === 'Digit4' || e.code === 'Numpad4'){ yukiToggle(); return; }
-  if (e.code === 'KeyG' || e.code === 'Digit5' || e.code === 'Numpad5'){ autorunToggle(); return; }
-  if (e.code === 'KeyB' || e.code === 'Digit6' || e.code === 'Numpad6'){ b4Toggle(); return; }
+  if (e.code === 'KeyX' && !e.repeat){ yukiToggle(); return; }
+  if (e.code === 'KeyG' && !e.repeat){ autorunToggle(); return; }
+  if (e.code === 'KeyB' && !e.repeat){ b4Toggle(); return; }
   // 姿态键夺回改由 yukiAuthority 平滑处理（0.5s 持续输入）
   keys[e.code] = true;
 });
@@ -5837,9 +5845,9 @@ stage.addEventListener('click', function(){
 });
 /* 鼠标离开画布：清零杆量（防出画布后持续偏转） */
 stage.addEventListener('mouseleave', resetMouseStick);
-window.addEventListener('blur', function(){ for (var k in keys) keys[k] = false; fireHeld = false; flareHeld = false; rescueT = 0; fafZoomHeld = false; resetMouseStick(); });
+window.addEventListener('blur', function(){ for (var k in keys) keys[k] = false; fireHeld = false; flareHeld = false; rescueT = 0; fafZoomHeld = false; joy.id = null; joy.dx = 0; joy.dy = 0; abHeld = false; resetMouseStick(); });
 document.addEventListener('visibilitychange', function(){
-  if (document.hidden){ flareHeld = false; fireHeld = false; fafZoomHeld = false; for (var k in keys) keys[k] = false; resetMouseStick(); }
+  if (document.hidden){ flareHeld = false; fireHeld = false; fafZoomHeld = false; for (var k in keys) keys[k] = false; joy.id = null; joy.dx = 0; joy.dy = 0; abHeld = false; resetMouseStick(); }
 });
 
 /* ---------------- 玩家更新：姿态 / 速度 / 高度带 / 机炮自卫 ---------------- */
