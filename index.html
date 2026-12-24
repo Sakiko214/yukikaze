@@ -6587,7 +6587,7 @@ window.addEventListener('keydown', function(e){
   }
   if (MODE === 'faf'){
     /* FAF 键位：Tab 锁定 · 1 导弹 · 2 热诱弹 · Space 机炮 · Shift 加力 · 右键开镜 · C 自由观察；V/G/B 侦察键禁用 */
-    if (e.code === 'KeyM'){ muted = !muted; if (state === 'playing') addTextP(muted ? '音效 OFF' : '音效 ON', 0.8, C.hud); return; }
+    if (e.code === 'KeyM'){ muted = !muted; if (radio) radio.muted = muted; if (state === 'playing') addTextP(muted ? '音效 OFF' : '音效 ON', 0.8, C.hud); return; }
     if (state !== 'playing'){ keys[e.code] = true; return; }
     if (e.code === 'KeyV' || e.code === 'KeyG' || e.code === 'KeyB') return;   // 侦察专用键：禁用
     if (e.code === 'Digit1' || e.code === 'Numpad1'){ fireMissiles(); return; }
@@ -6619,6 +6619,7 @@ window.addEventListener('keydown', function(e){
   if (MODE !== 'recon' && MODE !== 'title') { keys[e.code] = true; return; }   // faf 已在上方分流；标题页放行菜单键（Enter/Space 开始）
   if (e.code === 'KeyM'){
     muted = !muted;
+    if (radio) radio.muted = muted;                    // 音效与无线电静音联动（原独立 radio 分支不可达，已合并于此）
     if (state === 'playing') addTextP(muted ? '音效 OFF' : '音效 ON', 0.8, C.hud);
     return;
   }
@@ -6664,7 +6665,6 @@ window.addEventListener('keydown', function(e){
   if (e.code === 'KeyG' || e.code === 'Digit5' || e.code === 'Numpad5'){ autorunToggle(); return; }
   if (e.code === 'KeyB' || e.code === 'Digit6' || e.code === 'Numpad6'){ b4Toggle(); return; }
   // 姿态键夺回改由 yukiAuthority 平滑处理（0.5s 持续输入）
-  if (e.code === 'KeyM'){ if (radio){ radio.muted = !radio.muted; addTextP(radio.muted ? '无线电静默' : '无线电恢复', 1.2, C.hudAmber); } return; }
   keys[e.code] = true;
 });
 window.addEventListener('keyup', function(e){ keys[e.code] = false; if (e.code === 'Digit2' || e.code === 'Numpad2' || e.code === 'KeyC'){ flareHeld = false; keys['Digit2'] = keys['Numpad2'] = keys['KeyC'] = false; } });
@@ -11062,6 +11062,7 @@ function updateSpecialCam(dt){                           // 拍照/观察相机�
 }
 function screenshotDownload(){                           // 拍照模式：canvas 截图下载（HUD 已隐藏）
   try{
+    renderer.render(scene, camera);                      // 无 preserveDrawingBuffer：同一任务内先渲染再取图，防空白
     var url = renderer.domElement.toDataURL('image/png');
     var a = document.createElement('a');
     a.href = url; a.download = 'inkraid_' + Date.now() + '.png';
@@ -12203,8 +12204,7 @@ function drawHUD(dt){
   }
   /* 无线电对话层（底部偏中，不挡准星/雷达） */
   if (typeof radio !== 'undefined' && radio){
-    radio.update(dt);
-    radio.draw(ctx, W, H);
+    radio.draw(ctx, W, H);                              // 队列推进已移入 update()（HUD 隐藏时无线电不再冻结）
   }  /* 女妖血条 */
   if (bansheeRef && bansheeRef.alive){
     var bw = Math.min(380, W * 0.4), bx = cx - bw / 2, by = 44;
@@ -12496,12 +12496,14 @@ function update(dt){
       missionT -= dt;
       if (missionT <= 0){ missionT = 0; endGame(false, 'timeout'); }
     }
+    if (radio) radio.update(dt);                         // 无线电队列推进与 HUD 显隐解耦
     if (gameoverTimer > 0){
       gameoverTimer -= dt;
       if (gameoverTimer <= 0) endGame(false);
     }
   } else if (state === 'over'){
     updateFx(dt);
+    if (radio) radio.update(dt);
   } else {
     altWarn = false; lowT = 0;
   }
@@ -12622,7 +12624,7 @@ function fafEnter(){
 function fafRestore(){
   if (!faf) return;
   faf = null;
-  camera.near = 1; camera.far = 110000; camera.fov = CAM.fov; camera.updateProjectionMatrix();
+  camera.near = 1; camera.far = 60000; camera.fov = CAM.fov; camera.updateProjectionMatrix();   // 与构造值一致（相机 far=60000）
   scene.fog.near = RECON_FOG_NEAR; scene.fog.far = RECON_FOG_FAR;   // v4：12000~65000
   playerObj.visible = true;
   if (fafPlayerObj) fafPlayerObj.visible = false;
