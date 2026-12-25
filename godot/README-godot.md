@@ -10,10 +10,11 @@ Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本
 - **引擎钉**：Godot 4.8-stable（便携 exe + sha256 见 Engine pin 节）。
 - **可玩模式**：标题屏 + 3  playable 模式 recon / faf / banshee（title_ui → mission_flow →
   integration_glue；W9/W10-W17 全接线）。
-- **测试套件**：40 个 `*_test.gd`（`ls godot/tests/*_test.gd | wc -l` = 40；+window_size_test
-  1c752e0、+presentation_interaction_test bf6df24）；scene_test 26 断言（TL-baseline/TL-low/
-  TL-low-em 997b506、T25 分辨率选择器 df8a4fd、T26 Windows-UX 8481b4a）；严格平价参考
-  gen_ref2/3/4（radio/hud/weapons/enemy-AI 回放）。各历史节的 "N/N green" 为该单元当时计数。
+- **测试套件**：41 个 `*_test.gd`（`ls godot/tests/*_test.gd | wc -l` = 41；+window_size_test
+  1c752e0、+presentation_interaction_test bf6df24、+boundary_probe_test 2608541 覆盖缺口闭合、
+  7dc534f 扩展变异电池）；scene_test 26 断言（TL-baseline/TL-low/TL-low-em 997b506、
+  T25 分辨率选择器 df8a4fd、T26 Windows-UX 8481b4a）；严格平价参考 gen_ref2/3/4
+  （radio/hud/weapons/enemy-AI 回放）。各历史节的 "N/N green" 为该单元当时计数。
 - **单一当前性能基线**（窗体 RTX Spark N1X；低配 = YUKIKAZE_LOWSPEC=1：content_scale 0.6 +
   terrain grid 65 + cull 15 km + lod_bias 1；vsync off 除注明）：
 
@@ -44,7 +45,7 @@ Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本
   `SMOKE_MODE=gameplay node tools/smoke.js`；`node tools/input-probe.js`。
 - Godot 并行套件循环（CI godot job，4c59863）：xargs -P 4 遍历 godot/tests/*_test.gd，
   每实例独立 XDG_DATA_HOME 隔离，单套件 timeout 240，`SUITE <name> rc= duration=` 摘要行，
-  任一非零 → 作业 exit 1。本地 40 套件墙时：并行 ~13-14 s vs 串行 ~34 s。
+  任一非零 → 作业 exit 1。本地 41 套件墙时：并行 ~13 s vs 串行 ~34 s。
 - 单套件：`godot_console.exe --headless --path godot -s tests/<name>.gd`。
 - `--headless --quit --path godot` exit 0；`--headless --import` 零告警。
 
@@ -491,7 +492,7 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
   recon/（pod_scan）、game/（combat_manager/enemy_manager/mission_flow/title_ui/integration_glue/
   faf_mode/banshee/env_events/world_texts/mouse_aim_law/anomaly_tutorial/low_spec）；main.gd 场景根
 - `scenes/` — main.tscn（run/main_scene）+ 预览场景（hud/tactical/title）
-- `tests/` — 40 个 `*_test.gd` + parity/（gen_ref2/3/4 + radio/hud/weapons/enemy_ref json）+ refs/
+- `tests/` — 41 个 `*_test.gd` + parity/（gen_ref2/3/4 + radio/hud/weapons/enemy_ref json）+ refs/
   （gen_ref.js + terrain/flight/meta json）
 - `tools/` — perf_harness.gd/.tscn（W16a 测量仪器）
 - `shaders/` — bloody_road.gdshader
@@ -1717,7 +1718,7 @@ detail_hidden——跳过外羽流+马赫环）、剔除 20km→15km（远端实
 - **隔离机制（实证）**：Godot 4.8 CLI 无 --userdir 旗标（--help 实证）；Linux userdir 走
   XDG_DATA_HOME → 每实例独立 /tmp/gud-<suite>。项目 .godot 导入缓存为只读共享（--import
   步骤先行构建；-s 运行只读消费）——本地 N=4 三轮全绿无 stomp/无误判。
-- **墙时**：[整合修正] 串行 34s / 并行 7-12s 为 29 套件时实测；当前 40 套件并行 ~13-14 s；
+- **墙时**：[整合修正] 串行 34s / 并行 7-12s 为 29 套件时实测；当前 41 套件并行 ~13 s；
   CI godot job 全作业（含下载+sha512+导入+并行套件）实测 21 s（run 51746829423）。
 - **flake**：并行 N=4 三轮 + 编码验证轮全绿——历史 scene_test 负载 flake 未在 N=4 复现，
   无需序列化或容差调整（记录为观察结论）。
@@ -2031,3 +2032,15 @@ photo/demo 日志）延后给 main.gd 所有者（yuki lane）处理；本单元
   MAX_PITCH_RATE/MAX_ROLL_RATE 按值钉扎（该二常数在 tick 路径为死常数——活速率是
   FlightModel.FL 字面量 1.25/2.6；钉扎为文档化 FAF 满杆常数的契约保护）。
 - 全部探针在未变异代码上绿（0 failures）；仅在对应变异存在时失败。
+
+## 扩展变异电池（第二轮 8 模块 + 新缺口探针闭合）
+- 第二轮变异（throwaway worktree @ 2608541 + --import）：M1 mission_flow regen 1.0→1.05
+  （mission_flow_test 抓）、L1 low_spec cull_dist_scale 0.75→0.7（low_spec_test 抓）、
+  P1 pod_scan POD_DOT_MIN 0.985→0.97（pod_scan_test 抓）；F1 facilities CIWS_MAX_RANGE
+  5000→4500、R1 radio_bus FADE_OUT 0.6→0.4、H1 hud_data SCAN_TIME 2.0→1.6、
+  W1 world_wrap HALF 24000→23500、E1 enemy_manager LOD_T2_NEAR 12000→11000 五者全绿＝缺口。
+- 缺口闭合（boundary_probe_test.gd 扩展五探针）：CIWS 4700 m 选靶（5000 环内/4500 环外，
+  priority-2 null 契约）；row_alpha fade=0.5 > 0（FADE_OUT 0.6/0.4 判别）；pod scanFrac
+  scanT=1.8 → 0.9 非钳制 1.0（SCAN_TIME 2.0/1.6 判别，pod.on=true 门）；wrap HALF 23700
+  不回绕（24000/23500 判别）；_lod_tier(11500)=1（LOD_T2 12000/11000 判别）。
+- 全电池复跑（原 7 + 扩展 8 = 15 变异）全抓；未变异代码 0 failures、0 泄漏警告。
