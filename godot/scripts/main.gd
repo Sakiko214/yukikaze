@@ -44,6 +44,11 @@ const AnomalyTutorialCls := preload("res://scripts/game/anomaly_tutorial.gd")
 const TouchStickCls := preload("res://scripts/input/touch_stick.gd")
 const WorldTextsCls := preload("res://scripts/game/world_texts.gd")
 const MouseAimLawCls := preload("res://scripts/game/mouse_aim_law.gd")
+# W18：导出 exe 性能钩子——与 tools/perf_harness.gd（yuki-audit 所有，勿改）同构：
+# fps = ΔEngine.get_frames_drawn()/Δt（每秒采样，首秒 boot 间隔不计）；primitives =
+# 可见 MeshInstance3D 网格三角形和（mesh 级缓存，树内可见上界，无视锥剔除）；
+# visible_instances = 可见实例数（draw-call 代理）；nodes = live get_node_count()。
+# 采样在 RenderingServer.frame_post_draw 之后（ledger W18 风险注）。
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -143,8 +148,23 @@ var _touch_vec := Vector2.ZERO
 var _pause_layer: CanvasLayer
 var _anom_nodes: Dictionary = {}
 var _road_node: Node3D
+var _perf_active := false
+var _perf_mode := ""
+var _perf_seconds := 10.0
+var _perf_out := ""
+var _perf_t := 0.0
+var _perf_acc := 0.0
+var _perf_last_fd := -1.0
+var _perf_samples: Array = []
+var _perf_mesh_cache: Dictionary = {}
+var _perf_sampling := false
+
 var _mouse_delta := Vector2.ZERO
 var _mouse_click := false
+var _perf_enabled_arg := false
+var _perf_mode_arg := ""
+var _perf_seconds_arg := ""
+var _perf_out_arg := ""
 var _respawn_pending := false
 var _respawn_t := 0.0
 var _prev_dying: Dictionary = {}
@@ -162,8 +182,122 @@ var _sky_state := {"t": 0.0}
 func _ready() -> void:
 	_parse_shot_args(OS.get_cmdline_user_args(), OS.get_environment("YUKIKAZE_TERRAIN_GRID"))
 	_setup_title()
-	if _demo == 1 or _demo == 2 or _demo == 3:
-		_on_mode_start("recon", false)      # DEMO 1/2/3：直入 recon（标题跳过）
+	if _perf_enabled_arg or OS.get_environment("YUKIKAZE_PERF") == "1":
+		_perf_active = true
+		_perf_mode = _perf_mode_arg if _perf_mode_arg != "" \
+			else OS.get_environment("YUKIKAZE_PERF_MODE")
+		var ps2 := OS.get_environment("YUKIKAZE_PERF_SECONDS")
+		if _perf_seconds_arg != "":
+			_perf_seconds = float(_perf_seconds_arg)
+		elif ps2 != "":
+			_perf_seconds = float(ps2)
+		_perf_out = _perf_out_arg
+		if _perf_out == "":
+			_perf_out = OS.get_environment("YUKIKAZE_PERF_OUT")
+		if _perf_out == "":
+			var td := OS.get_environment("TEMP")
+			_perf_out = (td if td != "" else "user://").path_join(
+				"perf_%s.json" % (_perf_mode if _perf_mode != "" else "game"))
+		if _perf_mode != "" and _perf_mode != "title":
+			call_deferred("_perf_start_mode")
+
+func _perf_start_mode() -> void:
+	_on_mode_start(_perf_mode, _perf_mode == "banshee")
+
+## W18：每秒采样（frame_post_draw 后）；满 _perf_seconds 写 JSON 并 quit。
+func _perf_tick(delta: float) -> void:
+	if not _perf_active or _perf_sampling:
+		return
+	_perf_t += delta
+	_perf_acc += delta
+	if _perf_acc < 1.0:
+		return
+	_perf_sampling = true
+	var interval := _perf_acc
+	_perf_acc = 0.0
+	await RenderingServer.frame_post_draw
+	var fd := float(Engine.get_frames_drawn())
+	if _perf_last_fd >= 0.0 and interval > 0.0:
+		var vs := _perf_visible_stats()
+		_perf_samples.append({
+			"fps": (fd - _perf_last_fd) / interval,
+			"prim": float(vs[0]), "vis": float(vs[1]),
+			"nodes": float(get_tree().get_node_count()),
+		})
+	_perf_last_fd = fd
+	_perf_sampling = false
+	if _perf_t >= _perf_seconds and _perf_samples.size() > 0:
+		_perf_emit()
+
+func _perf_mesh_tris(mi: MeshInstance3D) -> int:
+	var key := mi.get_instance_id()
+	if _perf_mesh_cache.has(key):
+		return int(_perf_mesh_cache[key])
+	var total := 0
+	var mesh := mi.mesh
+	if mesh != null:
+		for si in mesh.get_surface_count():
+			total += int(mesh.surface_get_array_len(si) / 3)
+	_perf_mesh_cache[key] = total
+	return total
+
+func _perf_visible_stats() -> Array:
+	var tris := 0
+	var n := 0
+	var stack: Array = [get_tree().root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi: MeshInstance3D = cur
+			if mi.visible and mi.is_visible_in_tree():
+				tris += _perf_mesh_tris(mi)
+				n += 1
+		for c in cur.get_children():
+			stack.append(c)
+	return [tris, n]
+
+func _perf_emit() -> void:
+	var fps_a: Array = []
+	var prim_a: Array = []
+	var vis_a: Array = []
+	var nodes_a: Array = []
+	for smp in _perf_samples:
+		var sd: Dictionary = smp
+		fps_a.append(float(sd.get("fps", 0.0)))
+		prim_a.append(float(sd.get("prim", 0.0)))
+		vis_a.append(float(sd.get("vis", 0.0)))
+		nodes_a.append(float(sd.get("nodes", 0.0)))
+	fps_a.sort()
+	var n: int = fps_a.size()
+	var p95: float = fps_a[maxi(0, mini(n - 1, int(0.95 * float(n - 1))))] if n > 0 else 0.0
+	var out := {
+		"mode": _perf_mode if _perf_mode != "" else str(_mf_state.get("mode", "game")),
+		"seconds": _perf_seconds,
+		"fps_avg": _perf_avg(fps_a), "fps_min": fps_a[0] if n > 0 else 0.0,
+		"fps_p95": p95,
+		"primitives_avg": _perf_avg(prim_a),
+		"nodes_avg": _perf_avg(nodes_a),
+		"objects_avg": 0.0,
+		"draw_calls_avg": 0.0,
+		"visible_instances_avg": _perf_avg(vis_a),
+		"monitors_stale": ["TIME_FPS", "RENDER_TOTAL_PRIMITIVES_IN_FRAME",
+			"RENDER_TOTAL_DRAW_CALLS_IN_FRAME", "OBJECT_COUNT"],
+		"notes": "W18 in-main hook (main.gd): same schema as tools/perf_harness.gd; "
+			+ "fps self-measured from frames_drawn deltas; primitives = visible-mesh "
+			+ "triangle sum (tree-visible upper bound); samples post frame_post_draw.",
+	}
+	var f := FileAccess.open(_perf_out, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(out))
+		f.close()
+	print("[perf] wrote ", _perf_out, " fps_avg=", str(out["fps_avg"]))
+	get_tree().quit(0)
+
+static func _perf_avg(a: Array) -> float:
+	var s := 0.0
+	for v in a:
+		s += float(v)
+	return s / float(a.size()) if a.size() > 0 else 0.0      # DEMO 1/2/3：直入 recon（标题跳过）
 
 ## 参数解析（纯函数化以便 scene_test 注入伪参数）。
 func _parse_shot_args(args: PackedStringArray, env_grid: String) -> void:
@@ -171,6 +305,14 @@ func _parse_shot_args(args: PackedStringArray, env_grid: String) -> void:
 	for a in args:
 		if a.begins_with("YUKIKAZE_SHOT="):
 			_shot_path = a.substr("YUKIKAZE_SHOT=".length())
+		elif a.begins_with("YUKIKAZE_PERF="):
+			_perf_enabled_arg = a.substr("YUKIKAZE_PERF=".length()) == "1"
+		elif a.begins_with("YUKIKAZE_PERF_MODE="):
+			_perf_mode_arg = a.substr("YUKIKAZE_PERF_MODE=".length())
+		elif a.begins_with("YUKIKAZE_PERF_SECONDS="):
+			_perf_seconds_arg = a.substr("YUKIKAZE_PERF_SECONDS=".length())
+		elif a.begins_with("YUKIKAZE_PERF_OUT="):
+			_perf_out_arg = a.substr("YUKIKAZE_PERF_OUT=".length())
 		elif a.begins_with("YUKIKAZE_SHOT_FRAMES="):
 			frames = int(a.substr("YUKIKAZE_SHOT_FRAMES=".length()))
 		elif a.begins_with("YUKIKAZE_TERRAIN_GRID="):
@@ -1101,6 +1243,7 @@ func _process(delta: float) -> void:
 		_on_mode_start("recon", false)     # DEMO=4：标题 1s 后脚本点 recon
 	if _sky:
 		SkyDomeMod.update_for_frame(_sky, _camera, delta, _sky_state)
+	_perf_tick(delta)
 	_step_flight(delta)
 	if _shot_pending:
 		_shot_frames -= 1

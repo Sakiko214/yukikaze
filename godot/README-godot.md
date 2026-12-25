@@ -1398,3 +1398,33 @@ playerRight）+ 27 变量行 + C 调色板对象，vm 沙箱产出 weapons_ref.j
   范围（port 在 enemy_manager/spawn_system）；e.high 死标志两侧缺省 false；turnToward 死代码；
   沙箱 rotateTowards 曾误用 acos(dot)（three r128 angleTo=2·acos(|dot|)）——修正后参考与移植律
   一致（step-0 中间量 pt/w 相同、q delta 2× 定位）。
+
+## W18 — 导出 exe 性能钩子（main.gd 内 YUKIKAZE_PERF 采样）(DONE)
+
+**设计**：main.gd `_perf_tick(delta)`（每帧调用，与 _step_flight 并列，标题/游戏态均采样）：
+YUKIKAZE_PERF=1（env 或 `-- "YUKIKAZE_PERF=1"` 参数）激活；首秒为 boot 间隔不计样本
+（与 tools/perf_harness.gd 同纪律）；每秒采样一次——采样在
+`await RenderingServer.frame_post_draw` 之后（ledger W18 风险注：帧绘后取值）：
+fps = ΔEngine.get_frames_drawn()/Δt；primitives = 可见 MeshInstance3D 网格三角形和
+（instance-id 级 mesh 缓存，树内可见上界、无视锥剔除——与 perf_harness `_mesh_tris`/
+`_visible_stats` 同构，**perf_harness.gd 本体未改**，yuki-audit 所有）；
+visible_instances = 可见实例数（draw-call 代理）；nodes = live get_node_count()。
+YUKIKAZE_PERF_SECONDS（默认 10）秒满 → 写 perf_harness 同 schema JSON
+（{mode, seconds, fps_avg, fps_min, fps_p95, primitives_avg, nodes_avg, objects_avg,
+draw_calls_avg, visible_instances_avg, monitors_stale, notes}）至
+YUKIKAZE_PERF_OUT（默认 %TEMP%/perf_<mode>.json），随后 quit(0)。
+YUKIKAZE_PERF_MODE=recon|faf|banshee 时经 call_deferred 复用 _on_mode_start 启动对应
+模式（title = 标题即基线，不触发）。
+
+**编辑器实证**：`godot_console --path . -- "YUKIKAZE_PERF=1" "YUKIKAZE_PERF_MODE=recon"
+"YUKIKAZE_PERF_SECONDS=4" "YUKIKAZE_PERF_OUT=<Temp>/perf_editor_recon.json"` →
+fps_avg 59.90 / fps_min 59.67 / fps_p95 59.99 / primitives_avg 43935 / nodes_avg 697 /
+visible_instances_avg 422（perf_editor_recon.json，已读验）。
+
+**导出 exe 调用（W20 用）**：
+`YUKIKAZE_PERF=1 YUKIKAZE_PERF_MODE=recon YUKIKAZE_PERF_SECONDS=10 YUKIKAZE_PERF_OUT=C:\path\perf_recon.json w9_playtest.exe`
+（或参数形：`w9_playtest.exe -- "YUKIKAZE_PERF=1" "YUKIKAZE_PERF_MODE=recon" …`）。
+低配测量（W20）：gl_compatibility 导出 profile + 上述调用即得打包体低配基线。
+
+**验证**：check-only 清；36/36 套件全绿（含 enemy_parity——yuki-input 0b0e5f4 /
+yuki-audit 08f7a26 已落地，无新增失败）；--headless --quit exit 0；--import 零告警。
