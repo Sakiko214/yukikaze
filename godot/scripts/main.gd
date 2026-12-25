@@ -29,6 +29,10 @@ const ChaseCamera := preload("res://scripts/camera/chase_camera.gd")
 const CombatManager := preload("res://scripts/game/combat_manager.gd")
 const HudData := preload("res://scripts/hud/hud_data.gd")
 const AudioBusMod := preload("res://scripts/audio/audio_bus.gd")
+const TitleUI := preload("res://scripts/game/title_ui.gd")
+const MissionFlow := preload("res://scripts/game/mission_flow.gd")
+const IntegrationGlue := preload("res://scripts/game/integration_glue.gd")
+const EnemyManagerCls := preload("res://scripts/game/enemy_manager.gd")
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -66,6 +70,16 @@ var _last_missiles := 0
 var _last_hud: Dictionary = {}
 var _shot_sfx_cd := 0.0
 var _lock_prev := false
+var _phase := "title"
+var _mf_state: Dictionary = {}
+var _title: Node
+var _glue
+var _em: Node
+var _game_built := false
+var _demo4_started := false
+var _demo4_aimed := false
+var _confirm_done := false
+var _banshee_note: Label
 var _prev_dying: Dictionary = {}
 var _dead_prev := false
 var _player: Node3D
@@ -80,13 +94,9 @@ var _sky_state := {"t": 0.0}
 
 func _ready() -> void:
 	_parse_shot_args(OS.get_cmdline_user_args(), OS.get_environment("YUKIKAZE_TERRAIN_GRID"))
-	_build_world()
-	_setup_flight()
-	_setup_combat()
-	_setup_hud()
-	_setup_audio()
-	_setup_overlay()
-	_place_camera()
+	_setup_title()
+	if _demo == 1 or _demo == 2 or _demo == 3:
+		_on_mode_start("recon", false)      # DEMO 1/2/3：直入 recon（标题跳过）
 
 ## 参数解析（纯函数化以便 scene_test 注入伪参数）。
 func _parse_shot_args(args: PackedStringArray, env_grid: String) -> void:
@@ -122,6 +132,138 @@ func _parse_shot_args(args: PackedStringArray, env_grid: String) -> void:
 	if _shot_path != "":
 		_shot_frames = frames if frames > 0 else SHOT_FRAMES_DEFAULT
 		_shot_pending = true
+
+func _setup_title() -> void:
+	# CanvasLayer 包装：Control 锚点以视口为参照（Node3D 父级下锚点失效实证——
+	# 嵌入布局曾挤到左上角）；CanvasLayer 子 Control 按视口坐标布局。
+	var layer := CanvasLayer.new()
+	layer.name = "TitleLayer"
+	add_child(layer)
+	_title = TitleUI.new()
+	_title.name = "TitleUI"
+	layer.add_child(_title)
+	_title.set("_shot_pending", false)      # 嵌入时截图钩子归 main（standalone 预览仍归 title_ui）
+	_title.mode_start.connect(_on_mode_start)
+	# CanvasLayer 父级下 Control 锚点退化（size 0 → 子 PRESET_CENTER 挤到左上，实证）——
+	# 显式 TOP_LEFT 锚 + 视口尺寸 rect + resize 跟随（title_ui.gd 只读，从 main 侧修）。
+	_title.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_title.position = Vector2.ZERO
+	_title.size = get_viewport().get_visible_rect().size
+	get_viewport().size_changed.connect(func():
+		_title.position = Vector2.ZERO
+		_title.size = get_viewport().get_visible_rect().size)
+
+func _on_mode_start(mode: String, banshee: bool) -> void:
+	if _game_built:
+		return
+	_mf_state = MissionFlow.make_state()
+	MissionFlow.start_game(_mf_state, mode, banshee)
+	_consume_mf_events()
+	_build_world()
+	_setup_flight()
+	_setup_combat()
+	_setup_hud()
+	_setup_audio()
+	_setup_overlay()
+	_setup_glue()
+	_place_camera()
+	_game_built = true
+	_phase = "game"
+	if _title != null:
+		_title.visible = false
+	if banshee and _hud != null:
+		# BANSHEE：banshee.gd 兄弟 WIP（parse error）→ coming-online 注记（偏差记录）
+		_banshee_note = Label.new()
+		_banshee_note.text = "BANSHEE 观测 // coming online（banshee.gd WIP）"
+		_banshee_note.position = Vector2(400, 640)
+		_banshee_note.add_theme_font_size_override("font_size", 16)
+		_hud.add_child(_banshee_note)
+
+func _consume_mf_events() -> void:
+	for e_v in _mf_state["events"]:
+		var e: Dictionary = e_v
+		match str(e.get("t", "")):
+			"set_master_vol":
+				if _audio != null:
+					_audio.set_master_vol(float(e.get("v", 0.6)), float(e.get("ramp", 0.4)))
+			"exit_pointer_lock":
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			_:
+				pass
+
+func _setup_glue() -> void:
+	_glue = IntegrationGlue.new()
+	_glue.start_recon(_combat.st)
+	_em = EnemyManagerCls.new()
+	_em.name = "EnemyManager"
+	_em.attach_state(_combat.st)
+	var tf := func(x: float, z: float) -> float:
+		return Terrain.terrain_height_at(x, z)
+	_em.set_terrain(tf)
+	add_child(_em)
+	_glue.em = _em
+	# 设施视觉节点：per-type 简单 primitive（尺寸/阵营色；逻辑 tick 在 glue.tick）
+	var sizes := {"radar": Vector3(48, 49, 48), "jammer": Vector3(20, 77, 20),
+		"sam": Vector3(20, 10, 20), "comm": Vector3(20, 44, 20), "bunker": Vector3(20, 14, 20)}
+	var cols := {"FAF": Color(0.44, 0.48, 0.52), "JAM": Color(0.24, 0.19, 0.22)}
+	for f_v in _glue.fac_data.get("facilities", []):
+		var f: Dictionary = f_v
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = sizes.get(str(f.get("kind", "")), Vector3(20, 20, 20))
+		mi.mesh = bm
+		var mm := StandardMaterial3D.new()
+		mm.albedo_color = cols.get(str(f.get("faction", "")), Color(0.4, 0.4, 0.4))
+		mi.material_override = mm
+		mi.position = Vector3(float(f.get("x", 0.0)), float(f.get("y", 0.0)), float(f.get("z", 0.0)))
+		add_child(mi)
+
+func _capture_shot() -> void:
+	await RenderingServer.frame_post_draw
+	var vp := get_viewport()
+	if vp == null:
+		get_tree().quit(0)
+		return
+	var tex := vp.get_texture()
+	if tex != null:
+		var img := tex.get_image()
+		if img != null:
+			img.save_png(_shot_path)
+			print("YUKIKAZE_SHOT_SAVED=", _shot_path)
+	get_tree().quit(0)
+
+func _demo4_script(delta: float) -> void:
+	# t>=2.5：吊舱开 + 脚本靶 + 锥对准；确认时刻 → 截图 + quit（task：scan-confirm moment）
+	if _demo_t < 2.5 or _confirm_done or _glue == null:
+		return
+	if not _demo4_aimed:
+		_demo4_aimed = true
+		if _glue.pod != null and not _glue.pod.on:
+			_glue.pod.toggle_pod()
+		_glue.spawn_demo_enemy(_fc_st)
+	var de: Dictionary = _glue.demo_enemy
+	if not de.is_empty():
+		var q: Quaternion = _fc_st["quat"]
+		var f: Vector3 = q * Vector3(0.0, 0.0, -1.0)
+		var p: Vector3 = _fc_st["pos"]
+		_glue.pod.auto_aim(Vector3(float(de["x"]), float(de["y"]), float(de["z"])), p, f)
+	if _demo_t >= 8.0:
+		get_tree().quit(0)
+
+func _on_scan_confirm(gt: Dictionary) -> void:
+	if not bool(gt.get("confirm", false)) or _confirm_done:
+		return
+	_confirm_done = true
+	var intel: Dictionary = gt.get("intel", {})
+	if _combat != null and _combat.radio != null:
+		var rd: Dictionary = intel.get("radio", {})
+		if not rd.is_empty():
+			_combat.radio.push(str(rd.get("callsign", "WSO")), str(rd.get("text", "")), str(rd.get("kind", "chat")))
+	print("[demo4] SCAN CONFIRM ", str(intel.get("label", "")), " score+", int(intel.get("score_add", 0)))
+	if _shot_path != "":
+		_capture_shot()
+	else:
+		get_tree().quit(0)
 
 func _build_world() -> void:
 	print("[main] stage: terrain begin")
@@ -286,7 +428,6 @@ func _step_flight(delta: float) -> void:
 	var held: Dictionary = {}
 	var just: Dictionary = {}
 	var assist := _assist
-	_demo_t += delta
 	if _demo == 1:
 		held = {"move_pitch_up": _demo_t < 2.0}     # 爬升 2s 后改平（截图展示姿态）
 	elif _demo == 2:
@@ -320,6 +461,11 @@ func _step_flight(delta: float) -> void:
 	if _combat:
 		_combat.tick(delta, _fc_st, held, just)
 		_p2d_post_tick(delta, held, just, prev_agl)
+	if _glue != null:
+		var gt: Dictionary = _glue.tick(delta, held, just, _fc_st)
+		_on_scan_confirm(gt)
+	if _demo == 4:
+		_demo4_script(delta)
 	_player.global_position = _fc_st["pos"]
 	_player.global_basis = Basis(_fc_st["quat"])
 	_gtime += delta
@@ -431,6 +577,9 @@ func _hud_snapshot() -> Dictionary:
 	return HudData.build_hud_data(st)
 
 func _process(delta: float) -> void:
+	_demo_t += delta
+	if _demo == 4 and not _game_built and _demo_t >= 1.0:
+		_on_mode_start("recon", false)     # DEMO=4：标题 1s 后脚本点 recon
 	if _sky:
 		SkyDomeMod.update_for_frame(_sky, _camera, delta, _sky_state)
 	_step_flight(delta)
@@ -438,16 +587,4 @@ func _process(delta: float) -> void:
 		_shot_frames -= 1
 		if _shot_frames <= 0:
 			_shot_pending = false
-			print("[dbg] dome_pos=", _sky.global_position if _sky else null,
-				" cam_pos=", _camera.global_position,
-				" terrain_mesh=", _terrain_mi.mesh != null,
-				" terrain_mat=", (_terrain_mi.mesh as ArrayMesh).surface_get_material(0) if _terrain_mi.mesh else null)
-			await RenderingServer.frame_post_draw
-			var vp := get_viewport()
-			var tex := vp.get_texture()
-			if tex:
-				var img := tex.get_image()
-				if img:
-					img.save_png(_shot_path)
-					print("YUKIKAZE_SHOT_SAVED=", _shot_path)
-			get_tree().quit(0)
+			_capture_shot()

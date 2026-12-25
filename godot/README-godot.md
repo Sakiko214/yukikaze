@@ -875,3 +875,39 @@ ciwsEnts/fakeEchoes/killMarks 随移亦按审计图增补——当前 index.html
 
 ### 运行
 `C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/world_wrap_test.gd`（exit 0 iff 全过）。
+
+## P5 — FINAL INTEGRATION: 标题→模式选择→侦察可玩闭环 (DONE, scene_test 7/7, export proof)
+
+**接线清单（WIRE = 本单元接入；DEFER = 记录在案）**
+- WIRE：title_ui（boot 标题；mode_start → mission_flow.start_game → 建局）；mission_flow
+  状态机事件消费（set_master_vol/exit_pointer_lock/screen）；flight_control + player_model +
+  chase_camera（recon 相位每帧）；hud_panel + tactical_overlay（活值快照 + 相机基）；
+  audio_bus（主增益/引擎调制/SFX 轮询触发）；radio_bus + radio_audio；combat_manager；
+  **pod_scan（8b46f0a）**：pod_toggle/zoom just 事件 + 吊舱下 pan_tilt + update_scan 锥对
+  活敌机 + intel 确认事件 → radio 播报 + demo4 截图时刻；**facilities（1ded2c9）**：
+  init_facilities/init_sam_sites + update_sam_sites/update_facilities 每帧 + per-type
+  primitive 视觉节点（radar/jammer/sam/comm/bunker 尺寸/阵营色）；**enemy_manager**
+  （WIP 但测试绿 → 接线）：attach_state(combat.st) + set_player + tick 每帧（AI/生成/视觉）。
+- WIRE（FAF）：faf_mode（c31e249 落地）：标题 FAF 按钮 → faf_enter + 每帧
+  update_faf_world（glue 胶层相位开关）。
+- DEFER：banshee（banshee.gd 兄弟 WIP → 标题按钮 "coming online" HUD 注记，偏差记录）；
+  world-wrap（实体周期回绕——defer，记录）；spawnAwacs/spawnB4 视觉节点（defer，记录）。
+- 集成胶层 scripts/game/integration_glue.gd：会话子系统实例持有 + 每帧 tick 编排
+  （pod/facilities/enemy_manager/faf）+ DEMO 脚本靶。
+
+**DEMO 序列**：1=飞行、2=战斗、3=recon+敌机管理、**4=全环**：标题 1s → 脚本点 recon →
+飞行 → 2.5s 吊舱开 + 地面脚本靶（吊舱俯仰钳制 -31°..-86° → 水平目标在锥外，实证）+
+auto_aim 锥对准 → SCAN_TIME 2s 确认（intel 事件 → radio 播报 + 截图于确认时刻）→ quit。
+DEMO=1/2/3 回归截图验证保持工作。
+
+**4.8 实证（嵌入布局）**：Control 挂 Node3D/CanvasLayer 父级时锚点退化（size 0 →
+子 PRESET_CENTER 挤左上 + 背景不覆盖）——从 main 侧（title_ui 只读）显式 TOP_LEFT 锚 +
+视口尺寸 rect + size_changed 跟随修复；standalone title_preview.tscn 不受影响。
+
+**EXPORT PROOF**：headless `--export-release "Windows Desktop"` → Temp/yukikaze.exe
+**105,362,584 bytes**；导出 exe 窗口运行（360 帧 ≈ 6s）经自身 YUKIKAZE_SHOT 钩子捕获
+标题屏（42,587 B PNG 与编辑器运行逐字节同尺寸）→ 导出闭环成立。
+
+**套件**：21/21 绿（含兄弟 WIP 测试本轮转绿：banshee/faf_mode/enemy_manager）；
+scene_test 7/7（T0 boot 标题 → mode_start recon → 子系统活值 + title→game 转换）；
+headless --quit exit 0；--headless --import 零告警。

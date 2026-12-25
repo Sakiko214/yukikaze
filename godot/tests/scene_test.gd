@@ -30,6 +30,22 @@ func _run_tests() -> void:
 	root.add_child(main)
 	await process_frame
 	await process_frame
+	# T0 — P5：boot 建标题；mode_start 建 recon 子系统；title→game 转换
+	var tlayer: Node = main.get_node_or_null("TitleLayer")
+	var tinner: Node = main.get_node_or_null("TitleLayer/TitleUI")
+	if tlayer == null or tinner == null or not tinner.visible:
+		_fail("T0", "title layer missing/hidden at boot")
+	else:
+		main._on_mode_start("recon", false)
+		for i in 3:
+			await process_frame
+		if main.get_node_or_null("TitleLayer/TitleUI").visible:
+			_fail("T0", "title still visible after mode_start")
+		elif main.get_node_or_null("HudLayer") == null or main.get_node_or_null("AudioBus") == null \
+				or main.get_node_or_null("CombatManager") == null or main._glue == null:
+			_fail("T0", "recon subsystems missing after mode_start")
+		else:
+			_pass("T0 (boot title → mode_start recon → HUD/audio/combat/pod live)")
 	# T1 — terrain mesh counts
 	var tm := main.get_node_or_null("TerrainMesh") as MeshInstance3D
 	if tm == null or tm.mesh == null:
@@ -165,11 +181,11 @@ func _run_tests() -> void:
 				else:
 					_pass("T6 (dome draw-first offset=%d + depth_draw_never; overlay cam basis fov=%.1f)" % [int(dome.sorting_offset), float(cam_b.get("fov", 0.0))])
 	# harness false-green guard
-	if results.size() != 6:
+	if results.size() != 7:
 		failures += 1
-		print("FAIL harness: only %d/6 tests recorded: %s" % [results.size(), str(results)])
+		print("FAIL harness: only %d/7 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (6 tests)")
+		print("ALL PASS (7 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)
