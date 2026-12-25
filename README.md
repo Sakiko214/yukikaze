@@ -5,6 +5,10 @@
 
 > 软件园 / 低配机也能跑：低面数实体 + 平面法线块面明暗，48 km 级场景，
 > 对数深度缓冲保证高空不闪烁。
+>
+> **本仓库含两套引擎**：根目录 Three.js r128 原版（`index.html` + `three.min.js`，
+> 移植的参考实现与平价基线）+ `godot/` 下的 Godot 4.8 移植（按「引擎改用 godot」指令）。
+> 见下文 [Godot 移植（godot/）](#godot-移植godot) 与 [仓库结构与分支](#仓库结构与分支)。
 
 ---
 
@@ -177,14 +181,21 @@ npx http-server .
 
 ```
 .
-├── index.html                  # 唯一入口，全部逻辑内联（约 13,300 行）
+├── index.html                  # Three.js 原版唯一入口，全部逻辑内联（约 12,300 行）
 ├── three.min.js                # Three.js r128，版本写死，文件头版权注释完整保留
+├── godot/                      # Godot 4.8 移植工程（详见 godot/README-godot.md）
+│   ├── project.godot           # Godot 4.8 工程文件（用 Godot 4.8 导入此文件）
+│   ├── export_presets.cfg      # Windows Desktop / Linux 导出预设
+│   ├── README-godot.md         # 移植阶段账本 / 4.8 工具链怪癖 / 偏差记录
+│   └── scenes/ scripts/ shaders/ tests/
+├── tools/                      # 质量门禁脚本（check.js / smoke.js / input-probe.js，Node）
 ├── assets/                     # README 截图（不参与页面运行）
 │   ├── screenshot-01-faf-dogfight.jpg
 │   ├── screenshot-02-banshee.jpg
 │   └── screenshot-03-title.jpg
 ├── THIRD-PARTY-NOTICES.md      # 第三方组件与许可证全文
 ├── LICENSE                     # 本项目许可证：MIT
+├── .github/                    # CI 工作流
 ├── .gitignore
 ├── .gitattributes              # 统一 LF 换行，二进制文件不转换
 └── README.md
@@ -192,6 +203,66 @@ npx http-server .
 
 **运行时零外部请求**：页面加载后不发起任何网络请求（无 CDN、无字体、无图片、
 无模型、无音频）。`index.html` + `three.min.js` 两个文件即可离线运行。
+
+### 仓库结构与分支
+
+- **根目录** = Three.js r128 原版（`index.html` + `three.min.js`）——参考实现，
+  也是 Godot 移植的平价基线（移植测试逐段对照 index.html 锚点）。
+- **`godot/`** = Godot 4.8 移植工程（scripts-first 骨架，分阶段加入场景与脚本）。
+- **`loop` 分支** = 集成开发线：Three.js 侧质量门禁修正与 Godot 移植提交均落在此分支，
+  推送至 fork **w3743/yukikaze**（`git push fork HEAD:loop`）。上游 **Sakiko214/yukikaze**
+  约 2026-12-25 03:0x 起失去推送权限，仍为公开参考（origin 仅 fetch，暂不回流）。
+
+---
+
+## Godot 移植（godot/）
+
+按「引擎改用 godot」指令，仓库现有第二套引擎实现：**`godot/` = Godot 4.8 移植**。
+根目录 Three.js 原版保留为参考实现与平价基线——移植的行为契约测试逐段对照
+`index.html` 当前锚点验证（1:1 平价纪律见 `godot/README-godot.md`）。
+
+### 引擎版本与便携二进制
+
+- 引擎：**Godot 4.8-stable**（`project.godot` 的 `config/features=PackedStringArray("4.8")`）。
+  注意：本机便携构建为**单精度 real_t**（Vector3 分量 f32），涉及坐标比较的测试
+  需用容差而非严格相等（怪癖清单见 godot/README-godot.md）。
+- 便携二进制（本机约定）：`C:/pinoeer/tools/godot/godot.exe`（编辑器 / headless）
+  与 `godot_console.exe`（stdout 捕获变体，headless 测试用它）。
+
+### 打开与运行
+
+1. 安装 Godot **4.8-stable**（或使用上述便携二进制）。
+2. 导入 `godot/project.godot`（主场景 `scenes/main.tscn`）。
+3. F5 运行：雪风侦察 / FAF 空战 / BANSHEE 观测三模式，HUD / 音频 / 视觉模型均已集成。
+
+### Headless 测试
+
+每个测试脚本 `extends SceneTree`，**退出码 0 当且仅当全部断言通过**：
+
+```bat
+C:\pinoeer\tools\godot\godot_console.exe --headless --path godot -s tests\<name>_test.gd
+```
+
+当前套件清单 **28 个**（`tests/*_test.gd`）：input / terrain / flight / flight_control /
+model / weapons / enemy_ai / spawn / enemy_manager / radio / hud_data / hud_panel /
+facilities / mission_flow / faf_mode / env_events / world_wrap / audio / scene /
+photo_obs / pod_scan / tactical_overlay / airfield_model / awacs_model / banshee /
+banshee_model / jet_flame / anomaly_tutorial。
+全量运行方式与逐阶段测试计数见 `godot/README-godot.md`。
+
+### 导出
+
+`godot/export_presets.cfg` 已配置 **Windows Desktop** 与 **Linux** 两个预设。
+先在编辑器安装对应版本导出模板（编辑器 → 管理导出模板），
+再 文件 → 导出项目 选择预设导出。
+
+### 状态与文档
+
+- **状态**：recon / FAF / BANSHEE 逻辑移植 + 视觉模型移植（player / enemy / airfield /
+  AWACS / B4 / banshee / 喷焰）+ HUD / 音频集成均已完成；**`loop` 分支为集成开发线**
+  （推送 fork w3743/yukikaze，原因见上文「仓库结构与分支」）。
+- **阶段账本 / 4.8 工具链怪癖 / 偏差记录**：见 **`godot/README-godot.md`**——
+  每阶段测试数、real_t 单精度、CRLF、嵌套 lambda 等实证教训均记录在彼。
 
 ---
 
