@@ -10,6 +10,7 @@ extends SceneTree
 const Weapons := preload("res://scripts/combat/weapons.gd")
 const EnemyAI := preload("res://scripts/ai/enemy_ai.gd")
 const FlightControl := preload("res://scripts/flight/flight_control.gd")
+const EnemyManagerS := preload("res://scripts/game/enemy_manager.gd")
 
 const DT := 1.0 / 60.0
 const MSL_SPD := 640.0
@@ -217,11 +218,62 @@ func _probe_flight() -> void:
 	_ck(absf(FlightControl.MAX_ROLL_RATE - 2.9) < 1e-9,
 		"MAX_ROLL_RATE pinned 2.9 (got %s)" % str(FlightControl.MAX_ROLL_RATE))
 
+# ---------------------------------------------------------------------------
+# Expanded-battery gap probes (second mutation round): CIWS range ring, radio
+# row-fade boundary, hud scan-fraction boundary, wrap half-boundary, LOD tier
+# boundary. Each passes unmutated and fails under its mutation.
+# ---------------------------------------------------------------------------
+func _probe_ciws_range() -> void:
+	var c := { "x": 0.0, "y": 0.0, "z": 0.0 }
+	var foe := { "alive": true, "dying": 0.0, "type": "delta", "ai": "jam",
+		"mimic": false, "x": 0.0, "y": 0.0, "z": 4700.0 }
+	var st := { "missiles": [], "enemies": [foe] }
+	var pick: Variant = Facilities.ciws_pick_target(c, st)
+	_ck(pick != null,
+		"CIWS picks air target at 4700 m (inside 5000 ring; outside mutated 4500 ring)")
+
+func _probe_row_alpha() -> void:
+	var bus := RadioBus.new()
+	var m := { "age": 1.0, "fade": 0.5 }
+	var a := bus.row_alpha(m, 0)
+	bus.free()
+	_ck(a > 0.05,
+		"row alpha at fade=0.5 > 0 (FADE_OUT=0.6; mutated 0.4 would zero it, got %.4f)" % a)
+
+func _probe_scan_frac() -> void:
+	var st := {
+		"player": { "x": 0.0, "z": 0.0, "forward": { "x": 0.0, "y": 0.0, "z": -1.0 },
+			"scanT": 1.8, "scanTarget": { "x": 0.0, "y": 3000.0, "z": 100.0, "type": "delta" } },
+		"pod": { "on": true, "fov": 0.5, "pitch": 0.1, "cam": true },
+	}
+	var out: Dictionary = HudData.build_hud_data(st)
+	var sf := float((out.get("pod", {}) as Dictionary).get("scanFrac", -1.0))
+	_ck(sf < 0.95,
+		"pod scanFrac at scanT=1.8 is 0.9 not clamped 1.0 (SCAN_TIME=2.0; mutated 1.6 clamps, got %.4f)" % sf)
+
+func _probe_wrap_half() -> void:
+	var st := { "player": { "x": 23700.0, "y": 0.0, "z": 0.0 } }
+	var ww := WorldWrap.new()
+	ww.wrap_world(st)   # RefCounted: auto-released
+	var px := float((st["player"] as Dictionary).get("x", 0.0))
+	_ck(absf(px - 23700.0) < 1e-6,
+		"player at 23700 stays inside HALF=24000 (mutated 23500 would wrap it, got %.1f)" % px)
+
+func _probe_lod_tier() -> void:
+	var tier: int = EnemyManagerS._lod_tier(11500.0)
+	_ck(tier == 1,
+		"LOD tier at 11500 m is 1 (inside LOD_T2_NEAR=12000; mutated 11000 gives 2, got %d)" % tier)
+
 func _init() -> void:
 	_probe_guidance()
 	_probe_hit_boundary()
 	_probe_patrol_gate()
 	_probe_dogfight_lead()
 	_probe_flight()
+	_probe_ciws_range()
+	_probe_row_alpha()
+	_probe_scan_frac()
+	_probe_wrap_half()
+	_probe_lod_tier()
 	print("boundary_probe_test: ", _fails, " failure(s)")
 	quit(0 if _fails == 0 else 1)
