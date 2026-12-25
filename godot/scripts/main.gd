@@ -39,6 +39,9 @@ const JetFlameCls := preload("res://scripts/visual/jet_flame.gd")
 const BansheeModelCls := preload("res://scripts/model/banshee_model.gd")
 const AwacsModelCls := preload("res://scripts/model/awacs_model.gd")
 const B4ModelCls := preload("res://scripts/model/b4_model.gd")
+const PhotoObsCls := preload("res://scripts/camera/photo_obs.gd")
+const AnomalyTutorialCls := preload("res://scripts/game/anomaly_tutorial.gd")
+const TouchStickCls := preload("res://scripts/input/touch_stick.gd")
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -85,7 +88,6 @@ var _game_built := false
 var _demo4_started := false
 var _demo4_aimed := false
 var _confirm_done := false
-var _banshee_note: Label
 func _damage_player(dmg: float) -> void:
 	var p: Dictionary = _combat.st["player"]
 	var sh := float(p.get("shield", 0.0))
@@ -131,6 +133,14 @@ var _fps_avg := 60.0
 var _awacs_node: Node3D
 var _b4_node: Node3D
 var _awacs_radar: Node3D
+var _photo = null
+var _tut = null
+var _touch = null
+var _touch_origin := Vector2.ZERO
+var _touch_vec := Vector2.ZERO
+var _pause_layer: CanvasLayer
+var _anom_nodes: Dictionary = {}
+var _road_node: Node3D
 var _respawn_pending := false
 var _respawn_t := 0.0
 var _prev_dying: Dictionary = {}
@@ -230,18 +240,166 @@ func _on_mode_start(mode: String, banshee: bool) -> void:
 			var fe: Dictionary = f_v
 			if str(fe.get("kind", "")) == "radio":
 				_combat.radio.push("塔台", str(fe.get("text", "")), "chat")
+	# W11：教程 arm（锁存位单次会话；faF 含靶机 spawn）
+	if _tut != null:
+		_photo_events(_tut.tutorial_arm(_combat.st, mode))
 	_place_camera()
 	_game_built = true
 	_phase = "game"
 	if _title != null:
 		_title.visible = false
-	if banshee and _hud != null:
-		# BANSHEE：banshee.gd 兄弟 WIP（parse error）→ coming-online 注记（偏差记录）
-		_banshee_note = Label.new()
-		_banshee_note.text = "BANSHEE 观测 // coming online（banshee.gd WIP）"
-		_banshee_note.position = Vector2(400, 640)
-		_banshee_note.add_theme_font_size_override("font_size", 16)
-		_hud.add_child(_banshee_note)
+
+## W10/W13/W14 输入：P/O/T 相机模式、K 截图、ESC 暂停、触摸摇杆/开火区。
+func _unhandled_input(event: InputEvent) -> void:
+	if _game_built and event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_P:
+				if _photo != null:
+					_photo_events(_photo.toggle_photo(_combat.st, _photo_cam()))
+			KEY_O:
+				if _photo != null:
+					_photo_events(_photo.toggle_obs(_combat.st, _photo_cam()))
+			KEY_T:
+				if _photo != null:
+					_photo_events(_photo.toggle_tgt(_combat.st, _photo_cam()))
+			KEY_K:
+				if _photo != null:
+					_photo_events(_photo.key_k(_combat.st))
+			KEY_ESCAPE:
+				MissionFlow.toggle_pause(_mf_state)
+				_consume_mf_events()
+	if event is InputEventScreenTouch:
+		var ev_t: InputEventScreenTouch = event
+		var vw := get_viewport().get_visible_rect().size.x
+		if ev_t.pressed:
+			if ev_t.position.x < vw * 0.45:
+				_touch_origin = ev_t.position      # 左 45% = 虚拟摇杆原点
+			elif _touch != null:
+				_touch.pointer_down(ev_t.index)    # 右侧 = 开火区（多指集合）
+		else:
+			if _touch != null:
+				_touch.pointer_up(ev_t.index)
+	if event is InputEventScreenDrag and _touch != null:
+		var ev_d: InputEventScreenDrag = event
+		_touch_vec = _touch.stick_vector(ev_d.position - _touch_origin)
+
+## W13：暂停覆盖层（上游 pause UI：继续/主菜单）。
+func _build_pause_ui() -> void:
+	_pause_layer = CanvasLayer.new()
+	_pause_layer.name = "PauseLayer"
+	_pause_layer.visible = false
+	add_child(_pause_layer)
+	var c := Control.new()
+	c.position = Vector2.ZERO
+	c.size = get_viewport().get_visible_rect().size
+	_pause_layer.add_child(c)
+	var center := CenterContainer.new()
+	center.position = Vector2.ZERO
+	center.size = c.size
+	c.add_child(center)
+	var panel := PanelContainer.new()
+	center.add_child(panel)
+	var vbox := VBoxContainer.new()
+	panel.add_child(vbox)
+	var title := Label.new()
+	title.text = "暂停 // PAUSED"
+	vbox.add_child(title)
+	var b_resume := Button.new()
+	b_resume.text = "继续"
+	b_resume.pressed.connect(_resume_from_pause)
+	vbox.add_child(b_resume)
+	var b_menu := Button.new()
+	b_menu.text = "主菜单"
+	b_menu.pressed.connect(_to_title)
+	vbox.add_child(b_menu)
+
+func _resume_from_pause() -> void:
+	MissionFlow.toggle_pause(_mf_state)
+	_consume_mf_events()
+
+func _to_title() -> void:
+	get_tree().reload_current_scene()
+
+## W10：PhotoObs 相机字典（pos/quat/fov）取自当前相机。
+func _photo_cam() -> Dictionary:
+	return {
+		"pos": _camera.global_position,
+		"quat": _camera.global_basis.get_rotation_quaternion(),
+		"fov": _camera.fov,
+	}
+
+## W10/W11 事件消费：text→world_texts / radio→comm / sfx→audio /
+## screenshot_request→Temp PNG / anomaly_visual・road_anchor_visual→节点 /
+## tutorial_target_spawn→敌池 + 通讯 / tutorial_target_exit→通讯。
+func _photo_events(evs: Array) -> void:
+	for e_v in evs:
+		var e: Dictionary = e_v
+		match str(e.get("kind", "")):
+			"text":
+				var pp: Dictionary = _combat.st["player"]
+				_combat.st["texts"].append({
+					"str": str(e.get("text", "")), "life": 1.0,
+					"color": str(e.get("color", "cyan")),
+					"x": float(pp.get("x", 0.0)), "y": float(pp.get("y", 0.0)) + 260.0,
+					"z": float(pp.get("z", 0.0))})
+			"radio":
+				_combat.radio.push(str(e.get("callsign", "WSO")),
+					str(e.get("text", "")), str(e.get("radio_kind", "chat")))
+			"sfx":
+				_audio.play(str(e.get("name", "lock")))
+			"screenshot_request":
+				_photo_screenshot()
+			"anomaly_visual":
+				var nid: int = int(e.get("id", 0))
+				if not _anom_nodes.has(nid):
+					var mi := MeshInstance3D.new()
+					var sm := SphereMesh.new()
+					sm.radius = 140.0
+					sm.height = 280.0
+					var mm := StandardMaterial3D.new()
+					mm.albedo_color = Color(0.55, 0.85, 1.0)
+					mm.emission_enabled = true
+					mm.emission = Color(0.3, 0.7, 1.0)
+					mi.mesh = sm
+					mi.material_override = mm
+					add_child(mi)
+					if _glue != null:
+						_glue.register_visual(mi)
+					_anom_nodes[nid] = mi
+				var an: MeshInstance3D = _anom_nodes[nid]
+				var ap: Vector3 = e.get("pos", an.global_position)
+				an.global_position = ap
+				an.rotation = Vector3(float(e.get("rot_x", 0.0)),
+					float(e.get("rot_y", 0.0)), 0.0)
+			"road_anchor_visual":
+				if _road_node == null:
+					_road_node = MeshInstance3D.new()
+					add_child(_road_node)
+				_road_node.rotation.y = float(e.get("rot_y", 0.0))
+			"tutorial_target_spawn":
+				var spec: Dictionary = e.get("spec", {})
+				if not spec.is_empty():
+					_combat.st["enemies"].append(spec)
+					_combat.radio.push("WSO", "教程靶机出现 // 击落或等待离场", "chat")
+			"tutorial_target_exit":
+				_combat.radio.push("WSO", "教程靶机离场 // %s" % str(e.get("reason", "")),
+					"chat")
+
+func _photo_screenshot() -> void:
+	var tdir := OS.get_environment("TEMP")
+	if tdir == "":
+		tdir = "C:/Users/S3743/AppData/Local/Temp"
+	var path := tdir.path_join("yukikaze_photo_%d.png" % int(Time.get_ticks_msec()))
+	await RenderingServer.frame_post_draw
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var tex := vp.get_texture()
+	if tex != null:
+		var img := tex.get_image()
+		if img != null:
+			img.save_png(path)
+	print("[photo] saved ", path)
 
 ## W9：AWACS/B4 支援机视觉——spawn 事件实例化 + 回绕注册；雷达旋转与
 ## B4 跟随在 _p2d_post_tick 逐帧执行（上游 6852 rotation.y += 0.5·dt）。
@@ -274,6 +432,9 @@ func _consume_mf_events() -> void:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 			"spawn":
 				_spawn_support(str(e.get("what", "")))
+			"screen":
+				if _pause_layer != null:
+					_pause_layer.visible = str(e.get("screen", "")) == "pause"
 			_:
 				pass
 
@@ -281,6 +442,13 @@ func _setup_glue() -> void:
 	_glue = IntegrationGlue.new()
 	_glue.start_recon(_combat.st)
 	_glue.mf = _mf_state
+	# W10/W11/W14：相机模式 / 教程 / 触摸 实例
+	_photo = PhotoObsCls.new()
+	_photo.reset_for_game()
+	_tut = AnomalyTutorialCls.new()
+	_tut.reset_for_game(_mf_state)
+	_touch = TouchStickCls.new()
+	_build_pause_ui()
 	_em = EnemyManagerCls.new()
 	_em.name = "EnemyManager"
 	_em.attach_state(_combat.st)
@@ -527,6 +695,8 @@ func _step_flight(delta: float) -> void:
 		_fps_avg = _fps_avg * 0.95 + (1.0 / delta) * 0.05
 	if _player == null:
 		return
+	if str(_mf_state.get("state", "")) == "paused":
+		return                      # W13：暂停冻结模拟（覆盖层按钮仍活）
 	var held: Dictionary = {}
 	var just: Dictionary = {}
 	var assist := _assist
@@ -555,6 +725,18 @@ func _step_flight(delta: float) -> void:
 			assist = _assist
 			for ja in ["missile", "flares", "flares_alt", "lock_cycle"]:
 				just[ja] = bus.just(ja)
+	if _touch != null:
+		if _touch.fire_count() > 0:
+			held["gun"] = true        # W14：多指触摸开火集合
+		if _touch_vec.length() > 0.0:
+			held["move_pitch_up"] = bool(held.get("move_pitch_up", false)) or \
+				(_touch_vec.y < -0.2)
+			held["move_pitch_down"] = bool(held.get("move_pitch_down", false)) or \
+				(_touch_vec.y > 0.2)
+			held["move_roll_left"] = bool(held.get("move_roll_left", false)) or \
+				(_touch_vec.x < -0.2)
+			held["move_roll_right"] = bool(held.get("move_roll_right", false)) or \
+				(_touch_vec.x > 0.2)
 	# 机炮 = Space 物理键（P1a InputMap 无 space 动作；物理键码与上游 e.code 审计同源）
 	held["gun"] = held.get("gun", false) or (
 		_demo == 0 and Input.is_physical_key_pressed(KEY_SPACE))
@@ -579,6 +761,20 @@ func _step_flight(delta: float) -> void:
 	_camera.global_position = r["position"]
 	_camera.global_basis = r["basis"]
 	_camera.fov = float(r["fov"])
+	# ---- W10：拍照/观察/目标相机逐帧律 ----
+	if _photo != null and _camera != null:
+		var camd := _photo_cam()
+		var pev: Array = _photo.update(_combat.st, camd, delta, _gtime)
+		if bool(_photo.photo_on) or bool(_photo.obs_on) or bool(_photo.tgt_on):
+			_camera.global_position = camd["pos"]
+			_camera.global_basis = Basis(camd["quat"])
+			_camera.fov = float(camd["fov"])
+		_photo_events(pev)
+	# ---- W11：教程/异常体/路锚逐帧 ----
+	if _tut != null:
+		_photo_events(_tut.tutorial_tick(_combat.st, delta))
+		_photo_events(_tut.update_anomalies(_combat.st, delta))
+		_photo_events(_tut.update_road_anchor(_combat.st, delta))
 
 func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: float) -> void:
 	var p: Dictionary = _combat.st["player"]
@@ -665,7 +861,8 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 		"player": {"x": _fc_st["pos"].x, "y": _fc_st["pos"].y, "z": _fc_st["pos"].z},
 		"lock_target": _combat.st["msl_target"],
 		"scan_target": enemies[0] if enemies.size() > 0 else null,
-		"kill_marks": _combat.st["kill_marks"], "world_texts": [],
+		"kill_marks": _combat.st["kill_marks"],
+		"world_texts": _combat.st["texts"],
 	}
 	_overlay.feed(_last_hud, extras)
 
@@ -790,6 +987,19 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 		for kv in _flame_enemy.keys():
 			if not live_vids.has(kv):
 				_flame_enemy.erase(kv)
+	# ---- W11：教程靶机击落跳过（子弹近距 → tutorial_kill）----
+	if _tut != null:
+		var tt: Dictionary = _combat.st.get("tut_target", {})
+		if not tt.is_empty() and bool(tt.get("alive", false)):
+			var ttp := Vector3(float(tt.get("x", 0.0)), float(tt.get("y", 0.0)),
+				float(tt.get("z", 0.0)))
+			for b_v in _combat.st.get("p_bullets", []):
+				var bt: Dictionary = b_v
+				var bp: Vector3 = bt.get("pos", Vector3(float(bt.get("x", 0.0)),
+					float(bt.get("y", 0.0)), float(bt.get("z", 0.0))))
+				if bp.distance_to(ttp) < 60.0:
+					_photo_events(_tut.tutorial_kill(_combat.st, 2.0))
+					break
 	# ---- W8：环境音频触发（上游冷却 0.55/2.5/0.2）----
 	_audio_triggers(delta)
 

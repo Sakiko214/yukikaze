@@ -9,6 +9,7 @@ extends SceneTree
 # exit 0 iff all pass。
 const MainScene := preload("res://scenes/main.tscn")
 const IG := preload("res://scripts/game/integration_glue.gd")
+const PhotoObsR := 90.0
 const TerrainClsT := preload("res://scripts/flight/terrain.gd")
 
 var failures := 0
@@ -310,12 +311,103 @@ func _run_tests() -> void:
 		_fail("T14", "b4 node missing")
 	else:
 		_pass("T14 (awacs + radarSpin + b4 nodes live)")
+	# T15 — W13：暂停覆盖层显隐（toggle_pause → screen 事件 → 覆盖层）
+	const MFLOW := preload("res://scripts/game/mission_flow.gd")
+	MFLOW.toggle_pause(main._mf_state)
+	main._consume_mf_events()
+	for i in 3:
+		await process_frame
+	if main._pause_layer == null or not main._pause_layer.visible:
+		_fail("T15", "pause overlay not visible after toggle_pause")
+	else:
+		main._resume_from_pause()
+		for i in 3:
+			await process_frame
+		if main._pause_layer.visible:
+			_fail("T15", "pause overlay still visible after resume")
+		else:
+			_pass("T15 (pause overlay shows/hides on mf pause events)")
+	# T16 — W14：触摸指针 → 开火集合 + 摇杆向量
+	var ev_t := InputEventScreenTouch.new()
+	ev_t.index = 1
+	ev_t.pressed = true
+	ev_t.position = Vector2(900.0, 600.0)
+	Input.parse_input_event(ev_t)
+	for i in 2:
+		await process_frame
+	if main._touch == null or main._touch.fire_count() != 1:
+		_fail("T16", "touch fire set not armed by screen touch")
+	else:
+		var ev_d := InputEventScreenDrag.new()
+		ev_d.index = 1
+		ev_d.position = Vector2(900.0, 660.0)
+		Input.parse_input_event(ev_d)
+		for i in 2:
+			await process_frame
+		var ev_t2 := InputEventScreenTouch.new()
+		ev_t2.index = 1
+		ev_t2.pressed = false
+		ev_t2.position = Vector2(900.0, 660.0)
+		Input.parse_input_event(ev_t2)
+		for i in 2:
+			await process_frame
+		if main._touch.fire_count() != 0:
+			_fail("T16", "touch fire set not cleared")
+		elif main._touch.stick_vector(Vector2(3.0, 0.0)).length() != 0.0 \
+				or absf(main._touch.stick_vector(Vector2(20.0, 0.0)).x - 1.0) > 1e-3:
+			_fail("T16", "dead-zone law wrong")
+		else:
+			_pass("T16 (touch fire set + dead-zone stick law)")
+	# T17 — W10：拍照模式切换相机（环绕半径 ~90 / fov 50）
+	if main._photo == null:
+		_fail("T17", "photo module missing")
+	else:
+		main._photo_events(main._photo.toggle_photo(main._combat.st, main._photo_cam()))
+		for i in 4:
+			await process_frame
+		var plc: Dictionary = main._combat.st["player"]
+		var dcam := Vector3(float(plc.get("x", 0.0)), float(plc.get("y", 0.0)),
+			float(plc.get("z", 0.0))).distance_to(main._camera.global_position)
+		if not bool(main._photo.photo_on) or absf(dcam - PhotoObsR) > 30.0:
+			_fail("T17", "photo mode camera not orbiting: d=%f" % dcam)
+		else:
+			main._photo_events(main._photo.toggle_photo(main._combat.st, main._photo_cam()))
+			for i in 2:
+				await process_frame
+			_pass("T17 (photo orbit camera engages and releases)")
+	# T18 — W11：教程 arm → 靶机 spawn（hp4 peaceful）→ 超时 exit
+	if main._tut == null:
+		_fail("T18", "tutorial module missing")
+	else:
+		var tev18: Array = main._tut.tutorial_arm(main._combat.st, "faf")
+		var spawned := false
+		for e18 in tev18:
+			var e18d: Dictionary = e18
+			if str(e18d.get("kind", "")) == "tutorial_target_spawn":
+				spawned = true
+		var tt18: Dictionary = main._combat.st.get("tut_target", {})
+		if not spawned or tt18.is_empty():
+			_fail("T18", "tutorial arm produced no target")
+		elif float(tt18.get("hp", 0.0)) != 4.0 or not bool(tt18.get("peaceful", false)):
+			_fail("T18", "tutorial target not hp4/peaceful")
+		else:
+			tt18["t"] = 26.0
+			var tev18b: Array = main._tut.tutorial_tick(main._combat.st, 0.05)
+			var exited := false
+			for e18 in tev18b:
+				var e18d: Dictionary = e18
+				if str(e18d.get("kind", "")) == "tutorial_target_exit":
+					exited = true
+			if not exited or not main._combat.st.get("tut_target", {}).is_empty():
+				_fail("T18", "tutorial target did not exit at timeout")
+			else:
+				_pass("T18 (tutorial target spawn hp4 peaceful + timeout exit)")
 	# harness false-green guard
-	if results.size() != 14:
+	if results.size() != 18:
 		failures += 1
 		print("FAIL harness: only %d/7 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (14 tests)")
+		print("ALL PASS (18 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

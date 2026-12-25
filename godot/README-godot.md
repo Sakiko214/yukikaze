@@ -1207,3 +1207,41 @@ __inspect 暴露私有 rows/queue/cooldown/pendingWarn）产出 radio_ref.json�
   1.2/1.0 (c) 上浮 40·dt (d) 上限 64 最旧丢弃 (e) 回绕平移 (f) 确定性；mouse_aim (a) 手算
   drx 0.21/ry −0.42/hold 0.15 + 钳 ±1 (b) invert +0.42 (c) fov 比率 0.105 (d) 门/冻结/fafLook
   手算 (e) F 切换 (f) pointerlock 律 (g) 确定性。
+
+## Ledger v2 主线批次 W10/W11/W13/W14/W17 (DONE, scene_test 18/18)
+
+**W10 PhotoObs（9698ad8）**：main 持有实例（_setup_glue 实例化 + reset_for_game）。
+P/O/T → toggle_photo/toggle_obs/toggle_tgt；K → key_k → screenshot_request 事件 →
+`_photo_screenshot()`：viewport texture → Temp/yukikaze_photo_<ms>.png（上游
+screenshotDownload 10218-10230 的 Godot 等价：save_png）。逐帧：相机律启用时以
+_photo_cam()（当前相机 pos/quat/fov）喂 `update(st, cam, dt, gtime)`，输出回写相机
+（环绕 R=90/H=22、观察环绕 gtime·0.14、目标相机混合），事件消费：text→world_texts
+（overlay 活数组 _combat.st["texts"]，W3 起即活喂）、radio→comm、sfx→audio。
+
+**W11 AnomalyTutorial（eee346e）**：模式启动时 tutorial_arm（锁存位单次会话；faf 追加
+靶机 spawn + 僚机 radio）。事件消费：anomaly_visual→按 id 发光球节点（pos/rot 随律
+spin 0.5/tilt sin·0.3/bob sin·0.8·14，register_visual 入回绕）；road_anchor_visual→
+路锚节点 rot_y=t·0.1；tutorial_target_spawn→spec 入敌池（delta 型和平靶机 hp4/
+peaceful/spd60/玩家前 1400m）+ WSO 通讯；tutorial_target_exit→通讯；tutorial_tick
+每帧（t>25 超时离场 / 击落离场）；击落跳过：玩家子弹距靶 <60 → tutorial_kill(dmg 2)。
+
+**W13 暂停消费**：mission_flow toggle_pause（269-276）发 set_master_vol(×0.25)/
+exit_pointer_lock/screen{pause}；main _consume_mf_events 新增 screen 分支 →
+PauseLayer（CanvasLayer + 全屏 Control + CenterContainer + 继续/主菜单按钮）显隐；
+继续 → toggle_pause 回 playing；主菜单 → reload_current_scene。state=="paused" 时
+_step_flight 早退冻结模拟（覆盖层按钮仍活）。ESC 键触发。
+
+**W14 TouchStick**：左屏 45% 触摸按下 = 虚拟摇杆原点；ScreenDrag → stick_vector
+（死区 8px 归一化）→ held 摇杆键（pitch/roll ±0.2 阈值）；右侧触摸 = 开火区，
+pointer_down/up(index) 多指集合 → fire_count>0 → held["gun"]。
+
+**W17 陈旧注释清除**：BANSHEE "coming online（banshee.gd WIP）" HUD 注记移除
+（视觉已于 W9 以 BansheeModel 接线）。
+
+**deferred（yuki-input 在途）**：scripts/game/world_texts.gd 与 mouse_aim 律模块
+截至本提交未落地 → W12/W15 延后；world_texts 事件暂以 overlay 活数组
+_combat.st["texts"] 呈现（契约兼容，模块落地后改接）。
+
+**验证**：scene_test 18/18（T15 暂停显隐 / T16 触摸开火集合+死区律 / T17 拍照环绕相机
+/ T18 教程靶机 hp4 peaceful + 超时离场）；31/31 套件绿；--headless --quit exit 0；
+--import 零告警；DEMO=2 回归截图与基线一致（shot_w10_demo2.png）。
