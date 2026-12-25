@@ -402,12 +402,59 @@ func _run_tests() -> void:
 				_fail("T18", "tutorial target did not exit at timeout")
 			else:
 				_pass("T18 (tutorial target spawn hp4 peaceful + timeout exit)")
+	# T19 — G1：世界文字生产/overlay 呈现/回绕平移/过期
+	var pl19: Dictionary = main._combat.st["player"]
+	var fx := float(pl19.get("x", 0.0))
+	var fy := float(pl19.get("y", 0.0))
+	var fz := float(pl19.get("z", 0.0)) - 800.0
+	main._combat.st["enemies"].append({"id": 77, "alive": true, "dying": 0.01,
+		"x": fx, "y": fy, "z": fz, "score": 150})
+	main._glue._produce_kill_marks(main._combat.st)
+	var rec19: Dictionary = {}
+	for t19 in main._combat.st["texts"]:
+		var t19d: Dictionary = t19
+		if str(t19d.get("str", "")) == "+150":
+			rec19 = t19d
+	if rec19.is_empty():
+		_fail("T19", "kill edge produced no world text record")
+	else:
+		for i in 3:
+			await process_frame
+		var ov19: CanvasLayer = main.get_node_or_null("TacticalOverlayLayer")
+		var ex19: Dictionary = ov19.get("_extras") if ov19 != null else {}
+		var seen := false
+		for w19 in (ex19.get("world_texts", []) as Array):
+			var w19d: Dictionary = w19
+			if str(w19d.get("str", "")) == "+150":
+				seen = true
+		if not seen:
+			_fail("T19", "overlay world_texts did not receive the record")
+		else:
+			# 回绕平移：玩家越过 ±24000 → 世界记录随移 -48000
+			print("[t19dbg] fx=", fx, " recx0=", rec19.get("x"), " plx=", pl19.get("x"))
+			pl19["x"] = 24500.0
+			main._glue.tick(0.016, {}, {}, main._fc_st)
+			if absf(float(rec19.get("x", 0.0)) - (fx - 48000.0)) > 1.0:
+				_fail("T19", "world text not shifted on world_shifted: %f" % float(rec19.get("x", 0.0)))
+			else:
+				rec19["life"] = 0.05
+				for i in 60:
+					await process_frame
+				var gone := true
+				for t19 in main._combat.st["texts"]:
+					var t19d: Dictionary = t19
+					if str(t19d.get("str", "")) == "+150":
+						gone = false
+				if not gone:
+					_fail("T19", "record did not expire per life law")
+				else:
+					_pass("T19 (world text produce → overlay → wrap shift → expiry)")
 	# harness false-green guard
-	if results.size() != 18:
+	if results.size() != 19:
 		failures += 1
 		print("FAIL harness: only %d/7 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (18 tests)")
+		print("ALL PASS (19 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

@@ -42,6 +42,7 @@ const B4ModelCls := preload("res://scripts/model/b4_model.gd")
 const PhotoObsCls := preload("res://scripts/camera/photo_obs.gd")
 const AnomalyTutorialCls := preload("res://scripts/game/anomaly_tutorial.gd")
 const TouchStickCls := preload("res://scripts/input/touch_stick.gd")
+const WorldTextsCls := preload("res://scripts/game/world_texts.gd")
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -239,7 +240,7 @@ func _on_mode_start(mode: String, banshee: bool) -> void:
 		for f_v in fevs:
 			var fe: Dictionary = f_v
 			if str(fe.get("kind", "")) == "radio":
-				_combat.radio.push("塔台", str(fe.get("text", "")), "chat")
+				_push_comm("塔台", str(fe.get("text", "")), "chat")
 	# W11：教程 arm（锁存位单次会话；faF 含靶机 spawn）
 	if _tut != null:
 		_photo_events(_tut.tutorial_arm(_combat.st, mode))
@@ -320,6 +321,11 @@ func _resume_from_pause() -> void:
 func _to_title() -> void:
 	get_tree().reload_current_scene()
 
+## G1/W12：通讯通道统一出口——radio.push + 屏幕空间文字（上游 addTextP 同位）。
+func _push_comm(callsign: String, text: String, kind: String) -> void:
+	_combat.radio.push(callsign, text, kind)
+	WorldTextsCls.produce_screen_text(_combat.st, text)
+
 ## W10：PhotoObs 相机字典（pos/quat/fov）取自当前相机。
 func _photo_cam() -> Dictionary:
 	return {
@@ -338,12 +344,13 @@ func _photo_events(evs: Array) -> void:
 			"text":
 				var pp: Dictionary = _combat.st["player"]
 				_combat.st["texts"].append({
+					"kind": "world", "t": 0.0,
 					"str": str(e.get("text", "")), "life": 1.0,
 					"color": str(e.get("color", "cyan")),
 					"x": float(pp.get("x", 0.0)), "y": float(pp.get("y", 0.0)) + 260.0,
 					"z": float(pp.get("z", 0.0))})
 			"radio":
-				_combat.radio.push(str(e.get("callsign", "WSO")),
+				_push_comm(str(e.get("callsign", "WSO")),
 					str(e.get("text", "")), str(e.get("radio_kind", "chat")))
 			"sfx":
 				_audio.play(str(e.get("name", "lock")))
@@ -380,9 +387,9 @@ func _photo_events(evs: Array) -> void:
 				var spec: Dictionary = e.get("spec", {})
 				if not spec.is_empty():
 					_combat.st["enemies"].append(spec)
-					_combat.radio.push("WSO", "教程靶机出现 // 击落或等待离场", "chat")
+					_push_comm("WSO", "教程靶机出现 // 击落或等待离场", "chat")
 			"tutorial_target_exit":
-				_combat.radio.push("WSO", "教程靶机离场 // %s" % str(e.get("reason", "")),
+				_push_comm("WSO", "教程靶机离场 // %s" % str(e.get("reason", "")),
 					"chat")
 
 func _photo_screenshot() -> void:
@@ -521,7 +528,7 @@ func _on_scan_confirm(gt: Dictionary) -> void:
 	if _combat != null and _combat.radio != null:
 		var rd: Dictionary = intel.get("radio", {})
 		if not rd.is_empty():
-			_combat.radio.push(str(rd.get("callsign", "WSO")), str(rd.get("text", "")), str(rd.get("kind", "chat")))
+			_push_comm(str(rd.get("callsign", "WSO")), str(rd.get("text", "")), str(rd.get("kind", "chat")))
 	print("[demo4] SCAN CONFIRM ", str(intel.get("label", "")), " score+", int(intel.get("score_add", 0)))
 	if _shot_path != "":
 		_capture_shot()
@@ -770,6 +777,8 @@ func _step_flight(delta: float) -> void:
 			_camera.global_basis = Basis(camd["quat"])
 			_camera.fov = float(camd["fov"])
 		_photo_events(pev)
+	# ---- G1/W12：世界文字 life 律/上浮/过期 ----
+	WorldTextsCls.tick(_combat.st, delta)
 	# ---- W11：教程/异常体/路锚逐帧 ----
 	if _tut != null:
 		_photo_events(_tut.tutorial_tick(_combat.st, delta))
@@ -890,10 +899,10 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 		_fc_st["speed"] = fp.get("speed", _fc_st["speed"])
 		var ffe: Dictionary = fe.get("flight", {})
 		for t_v in ffe.get("text", []):
-			_combat.radio.push("WSO", str(t_v), "chat")
+			_push_comm("WSO", str(t_v), "chat")
 		for r_v in ffe.get("radio", []):
 			var rr: Dictionary = r_v
-			_combat.radio.push(str(rr.get("callsign", "塔台")), str(rr.get("text", "")),
+			_push_comm(str(rr.get("callsign", "塔台")), str(rr.get("text", "")),
 				str(rr.get("kind", "chat")))
 		if bool(ffe.get("crash", false)):
 			_respawn_pending = true
@@ -919,13 +928,13 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 			var be: Dictionary = be_v
 			match str(be.get("kind", "")):
 				"comm":
-					_combat.radio.push("BANSHEE", str(be.get("text", "")), "info")
+					_push_comm("BANSHEE", str(be.get("text", "")), "info")
 				"boom":
 					var bp: Vector3 = be.get("pos", _fc_st["pos"])
 					_audio.play("boom")
 				"finish":
 					_mf_state["score"] = int(_mf_state.get("score", 0)) + int(be.get("score", 9000))
-					_combat.radio.push("WSO", "BANSHEE DOWN / 女妖击坠", "chat")
+					_push_comm("WSO", "BANSHEE DOWN / 女妖击坠", "chat")
 	if _glue != null and _glue.banshee != null:
 		if not _glue.banshee.current.is_empty():
 			var ban: Dictionary = _glue.banshee.current

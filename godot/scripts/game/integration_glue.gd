@@ -9,6 +9,7 @@ const PodScanCls := preload("res://scripts/recon/pod_scan.gd")
 const FacilitiesCls := preload("res://scripts/world/facilities.gd")
 const FafModeCls := preload("res://scripts/game/faf_mode.gd")
 const BansheeCls := preload("res://scripts/game/banshee.gd")
+const WorldTextsCls := preload("res://scripts/game/world_texts.gd")
 const TerrainCls := preload("res://scripts/flight/terrain.gd")
 const WorldWrapCls := preload("res://scripts/world/world_wrap.gd")
 
@@ -164,6 +165,10 @@ func _produce_kill_marks(st: Dictionary) -> void:
 			marks.append({"id": int(e.get("id", i)), "x": float(e.get("x", 0.0)),
 				"y": float(e.get("y", 0.0)), "z": float(e.get("z", 0.0)),
 				"t": 0.0, "label": "KILL", "life": 2.0})
+			# G1/W12：上游 addText3D 击坠位——世界锚定得分浮字
+			WorldTextsCls.produce_world_text(st, float(e.get("x", 0.0)),
+				float(e.get("y", 0.0)), float(e.get("z", 0.0)),
+				"+" + str(int(e.get("score", 100))))
 		i += 1
 	var j := 0
 	for f_v in st.get("facilities", []):
@@ -175,6 +180,9 @@ func _produce_kill_marks(st: Dictionary) -> void:
 			marks.append({"id": int(f.get("id", 1000 + j)), "x": float(f.get("x", 0.0)),
 				"y": float(f.get("y", 0.0)), "z": float(f.get("z", 0.0)),
 				"t": 0.0, "label": "HIT", "life": 2.0})
+			# G1/W12：设施毁伤世界浮字
+			WorldTextsCls.produce_world_text(st, float(f.get("x", 0.0)),
+				float(f.get("y", 0.0)), float(f.get("z", 0.0)), "HIT")
 		j += 1
 
 func faf_respawn() -> Array:
@@ -236,6 +244,10 @@ func tick(dt: float, held: Dictionary, just: Dictionary, flight_st: Dictionary) 
 				continue
 			var wdx := float(we.get("dx", 0.0))
 			var wdz := float(we.get("dz", 0.0))
+			# G1/W12：texts 已由 shift_world 随移（仅世界文本）；此处补飞行状态——
+			# 否则下一帧 flight→combat 镜像把未平移的 pos 写回玩家，回绕被抹掉。
+			var fp: Vector3 = flight_st["pos"]
+			flight_st["pos"] = Vector3(fp.x + wdx, fp.y, fp.z + wdz)
 			for n_v in wrap_visuals:
 				var nd: Node3D = n_v
 				nd.global_position = Vector3(nd.global_position.x + wdx,

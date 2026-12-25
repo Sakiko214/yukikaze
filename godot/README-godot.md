@@ -1245,3 +1245,28 @@ _combat.st["texts"] 呈现（契约兼容，模块落地后改接）。
 **验证**：scene_test 18/18（T15 暂停显隐 / T16 触摸开火集合+死区律 / T17 拍照环绕相机
 / T18 教程靶机 hp4 peaceful + 超时离场）；31/31 套件绿；--headless --quit exit 0；
 --import 零告警；DEMO=2 回归截图与基线一致（shot_w10_demo2.png）。
+
+## G1 闭合 — world_texts 生产器接线 (DONE, scene_test 19/19)
+
+**生产器（41ffd0b scripts/game/world_texts.gd）**：静态 API——produce_world_text
+（addText3D 8724：世界锚定 {kind world, x/y/z, str, life 1.2, t, color}）/
+produce_screen_text（addTextP 8725）/ tick（life−=dt；世界文字 y+=40·dt；life≤0 逆序
+移除）/ fade_alpha / apply_world_shift（仅世界文本随移，防 NaN 守卫）。
+
+**接线**：记录容器 = _combat.st["texts"]（glue start_recon 初始化；overlay 经
+extras.world_texts 活喂，W3 起即活数组）。击坠边沿（glue._produce_kill_marks KILL）→
+produce_world_text("+<score>") 于敌坐标；设施毁伤边沿 → "HIT"。通讯通道统一出口
+main._push_comm（radio.push + produce_screen_text）替换全部直接 radio.push 站点。
+逐帧 WorldTexts.tick(_combat.st, delta) 于 _p2d_post_tick（life 律/上浮/过期）。
+
+**回绕双缺陷修复（T19 暴露）**：(1) shift_world 已平移 texts（仅世界文本）——glue 消费
+环的额外 apply_world_shift 属双重平移，移除；(2) **飞行状态不在 27 类平移清单内**——
+glue.tick 的 em.set_player 每帧把未平移的 flight pos 镜像回战斗玩家，回绕当帧即被抹掉
+（T19 实证：wrap 后玩家 -23500、次语句回 12199）；修复：world_shifted 消费环同步平移
+flight_st["pos"]，使下一帧镜像与回绕一致。
+
+**验证**：scene_test 19/19（T19：击坠边沿产记录 → overlay world_texts 呈现 → 回绕
+-48000 平移 → life 过期移除）；32/32 套件绿 + **enemy_parity_test 21 FAIL 为 HEAD
+既有红**（stash 对照实证与本次改动无关，yuki-input 敌机平价在途）；--headless --quit
+exit 0；--import 零告警；DEMO=2 回归截图与基线一致（shot_w12_demo2.png，400 帧无击坠
+故无世界文字，符合预期）。
