@@ -1,5 +1,5 @@
 # banshee.gd — 班西女妖（巨型空中母舰）纯逻辑移植（上游 index.html 锚点）：
-#   BAN_WING/BAN_ENGINES 4225-4231、BAN_PARTS/BAN_TURRETS 5441-5470、
+#   BAN_WING/BAN_ENGINES 5010-5016、BAN_PARTS/BAN_TURRETS 6313-6340（当前树锚点）、
 #   bansheeHit 8984-8995（1.5× 部位命中球）、spawnBanshee 8996-9014、
 #   bansheeFlak 9015-9030、updateBanshee 9031-9078、finishBanshee 9079-9088、
 #   spawnBgBanshee/updateBgBanshee 9089-9120、updateBansheeEnv 9139-9176、
@@ -84,7 +84,8 @@ func build_parts() -> Array:
 		p.append(_part(e3[0], e3[1], e3[2], 250.0, 2))
 	p.append(_part(0.0, 700.0, 2600.0, 520.0, 1))
 	p.append(_part(0.0, 500.0, 4200.0, 560.0, 1))
-	p.append(_part(0.0, 300.0, -1200.0, 540.0, 1))
+	# 上游 6317：[0, 500, -1200, 540, 1]——原移植误写 oy=300（与尾部 [0,300,±5000] 混淆），已校正。
+	p.append(_part(0.0, 500.0, -1200.0, 540.0, 1))
 	p.append(_part(0.0, 700.0, 3000.0, 330.0, 3))
 	p.append(_part(0.0, 300.0, 5000.0, 620.0, 1))
 	p.append(_part(0.0, 300.0, -5000.0, 660.0, 1))

@@ -1059,9 +1059,8 @@ static func _ban_parts() -> Array:
 		p.append({"ox": float(ev[0]), "oy": float(ev[1]), "oz": float(ev[2]), "r": 250.0, "cat": 2})
 	p.append({"ox": 0.0, "oy": 700.0, "oz": 2600.0, "r": 520.0, "cat": 1})
 	p.append({"ox": 0.0, "oy": 500.0, "oz": 4200.0, "r": 560.0, "cat": 1})
-	# 注意：上游 index.html 6317 此部位 oy=500；已提交 banshee.gd（184b69b，gameplay
-	# 权威）为 300——标记对齐仓库内权威（测试契约），差异上报 Main。
-	p.append({"ox": 0.0, "oy": 300.0, "oz": -1200.0, "r": 540.0, "cat": 1})
+	# 上游 index.html 6317 [0, 500, -1200, 540, 1]；banshee.gd 原误写 oy=300 已校正（同值）。
+	p.append({"ox": 0.0, "oy": 500.0, "oz": -1200.0, "r": 540.0, "cat": 1})
 	p.append({"ox": 0.0, "oy": 700.0, "oz": 3000.0, "r": 330.0, "cat": 3})
 	p.append({"ox": 0.0, "oy": 300.0, "oz": 5000.0, "r": 620.0, "cat": 1})
 	p.append({"ox": 0.0, "oy": 300.0, "oz": -5000.0, "r": 660.0, "cat": 1})

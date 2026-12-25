@@ -1066,3 +1066,29 @@ st["tutorial_recon_shown"]（本模块 faf 侧用 st["tutorial_faf_shown"]）。
 
 ### 运行
 `C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/anomaly_tutorial_test.gd`（exit 0 iff 全过）。
+
+## 喷焰模块（scripts/visual/jet_flame.gd）
+
+移植 index.html 当前锚点：attachJetFlame 7339-7380 / updateJetFlame 7382-7436 / JET_NOZZLES
+7438-7440 / 纹理 7257-7326 / 几何 JET_GEO2 7327-7334 / jetMat 7335-7338 / perfLevel 11688,12169。
+
+- **attach_flame(owner, nozzles, faction, size, dir_z, phase)**：每喷口一个 grp（position=nozzle；
+  dirZ<0 → rotation.y=π 焰面翻转）+ glow Sprite3D（加性混合）+ core MeshInstance3D×3（绕 Z k·60°
+  交叉面片，白青/品红）+ plume×3（错开 30°，橙/红）+ mach Sprite3D×4（菱形，初透明度 0）；
+  ref={parts, thr, size, root} 并尾调用 update_flame(ref,0,1)。
+- **update_flame(ref, throttle, dt, perf_level, camera_pos, gtime)**：thr 平滑 min(1,dt·8)；
+  **B15-5** 每帧一次实体世界矩阵链——喷口世界位置 = root 世界变换 · grp.position（ref["root_transform"]
+  可注入矩阵链，headless/集成等价）；**B16-2** perfLevel≥1 跳过外羽流+马赫环整段（含世界位置链与
+  马赫脉冲），可见性仅在 hideDetail 状态变化时切换（toggled 事件列表）；抖动
+  fl=0.94+0.04·sin(t·47+phase)+0.03·sin(t·89+phase·1.7)；内芯 cl=(0.62+1.05·th)·s·fl、
+  cw=(0.30+0.12·th)·s、opacity 0.55+0.40·th；外羽流 odim=clamp((cd−26)/46,0.62,1)（近距降透明度
+  防糊屏）、ol/ow 与 opacity=(0.38+0.52·th)·odim；马赫环 mo=th²·(0.55+0.30·sin(t·31+phase))、
+  位置/缩放脉冲；辉光尺寸 (0.42+0.34·th)·s、opacity 0.55+0.45·th、颜色 lerp(glowDim→glowAB, th)。
+- **偏差记录**：纹理为程序化渐变 ImageTexture（canvas 丝纹/噪声省略，渐变+横向羽化保留）；phase
+  默认 0（上游 Math.random()·9，确定性可测，集成可注入）；Sprite→Sprite3D、MeshBasic→
+  StandardMaterial3D unshaded+BLEND_MODE_ADD（加性混合等价）。b4_model 的尾焰接线待集成单元
+  （b4_model.gd 头部偏差记录 ②）。
+- **tests/jet_flame_test.gd**（headless，退出码 0/1）：(a) 每喷口 core3/plume3/mach4/glow1 + 交叉角；
+  (b) perf0 全可见 / perf1、2 隐 plume+mach 保 core+glow / toggled 仅状态变化一次 / 回 perf0 复现；
+  (c) odim_for 地板 0.62 平台 + 60→120 严格增 + 羽流透明度随相机距离单调（近 0.2356 → 远 0.3800）；
+  (d) B15-5 世界位置 = 手算母链（Y90°+平移）(14.3,19.908,29.04) ±1e-4；(e) 全部变换有限。
