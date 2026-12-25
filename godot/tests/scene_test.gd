@@ -763,12 +763,39 @@ func _run_tests() -> void:
 		else:
 			_pass("T28 (live faf_state terrain_h drives flight law to speed=%f)" %
 				float(pl28.get("speed", 0.0)))
+	# T29 — HUD score 读活 score 家（mf_state），combat st 无写者
+	main._mf_state["score"] = 300
+	var hd29: Dictionary = main._hud_snapshot()
+	if float(hd29.get("data", -1.0)) != 300.0:
+		_fail("T29", "hud score not from mf_state: %s" % str(hd29.get("data", null)))
+	else:
+		main._mf_state["score"] = 0
+		_pass("T29 (hud score reads live mf_state score)")
+	# T30 — faf 单驱动：glue.tick 不得再二次驱动 update_faf_world
+	var main30: Node = MainScene.instantiate()
+	root.add_child(main30)
+	for i in 3:
+		await process_frame
+	main30._on_mode_start("faf", false)
+	for i in 5:
+		await process_frame
+	if main30._glue == null or main30._mf_state.get("faf", null) == null:
+		_fail("T30", "second main faf start failed")
+	else:
+		var t0 := float((main30._mf_state["faf"] as Dictionary).get("t", 0.0))
+		main30._glue.tick(0.016, {}, {}, main30._fc_st)
+		var t1 := float((main30._mf_state["faf"] as Dictionary).get("t", 0.0))
+		if absf(t1 - t0) > 1e-9:
+			_fail("T30", "glue.tick double-drives update_faf_world: dt=%f" % (t1 - t0))
+		else:
+			main30.free()
+			_pass("T30 (single faf drive: glue.tick leaves faf t untouched)")
 	# harness false-green guard
-	if results.size() != 28:
+	if results.size() != 30:
 		failures += 1
 		print("FAIL harness: only %d tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (28 tests)")
+		print("ALL PASS (30 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

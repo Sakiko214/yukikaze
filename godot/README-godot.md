@@ -2105,3 +2105,34 @@ FAF 跑道接地 + 教程通讯行——冷启动接地为正确行为）。
 - **测试**：tests/mouse_binding_test.gd 六组（live 合成 InputEventMouseButton 经 parse_input_event）：
   (a) recon 左键机炮+松键清除 (b) recon 右键导弹 (c) V 吊舱+滚轮 fov 24-45 (d) faf 右键 fafZoomHeld 设/清
   (e) faf 锁定左键开火 (f) faf 未锁定左键不开火+重锁律消费点击；修复前 7 FAIL，修复后全绿。
+
+## 活状态形状审计（live-state-shape audit）(DONE, scene_test 30/30)
+
+**审计范围**：integration 面六模块（integration_glue / main / faf_mode /
+combat_manager / pod_scan / world_wrap）的全部共享状态读取，对照活形状：
+combat st（combat_manager._init_state + glue start_recon 补键 + enemy_manager
+attach_state 共享同字典）、mf_state（mission_flow.make_state + start_faf 迁移）、
+faf_state（glue start_faf + faf_enter）。probe 式别名/供给曾掩盖同类 bug 两例
+（3e6908f），本轮系统排查。
+
+**发现（ genuine，已修）**：
+1. **main._hud_snapshot 的 score 键**：读 `_combat.st.get("score", 0)`，但活
+   score 家在 **mf_state["score"]**（main:1345/1361 写；combat st 无写者）→
+   HUD 分数恒 0。修：改读 mf_state。**T29** 捕获（未修 FAIL：0.0）。
+2. **glue.tick 二次驱动 update_faf_world**：glue:263 对 faf_state 与 main:1317
+   对 mf_state 各驱动一次——两状态共享 player/mstick/faf 内层键（引用迁移）→
+   faf 飞行/计时每帧双积分（2× 速率）。修：删 glue 侧调用（main 单驱动并消费
+   事件）。**T30** 捕获（未修 FAIL：glue.tick 后 faf t +0.016）。
+
+**排除（模式条件/防御性，非 live bug）**：
+- faf_state 缺 enemies/sam_sites/ciws 键：faf_mode 的对应读全部带守卫
+  （get 默认空/!=null 判定）→ faf 自有 SAM/锁敌路径在活路径休眠，但 glue.tick
+  的 sam 路径用活 enemies 每帧更新 sam_sites、combat 锁敌路径活 → 行为由活路径
+  覆盖，非 dead behavior（键名 ciws vs ciws_ents 亦双方皆空，潜伏不显现）。
+- faf_mode state.keys / pod_scan mimic 等读为模式条件键（写者仅在特定模式/
+  实体存在时写）；get 默认值防御成立。
+- combat 的 held/just 动作键（missile/flares/lock_cycle/pod_*）为调用方注入
+  字典，非 st 键——grep 假阳性已排除。
+
+**验证**：check-only 三文件 0 错；未修演示 T29/T30 双 FAIL、修后 30/30；
+42/42 套件全绿；--quit exit 0；--import 零告警。

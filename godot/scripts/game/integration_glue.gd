@@ -259,8 +259,8 @@ func tick(dt: float, held: Dictionary, just: Dictionary, flight_st: Dictionary) 
 		em.set_player(pp.x, pp.y, pp.z, flight_st["quat"], true)
 		em.tick(dt)
 	# FAF 相位
-	if faf_active:
-		FafModeCls.update_faf_world(faf_state, dt, held)
+	# 审计：update_faf_world 仅由 main（mf_state）单驱动并消费事件——此处第二次
+	# 调用曾对共享的 player/faf 内层键每帧双积分（faF 飞行/计时 2× 速率）。
 	return out
 
 ## DEMO=4 脚本靶：玩家前方 1500 m 静态敌机（type delta → 可扫）。
