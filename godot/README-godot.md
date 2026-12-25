@@ -930,3 +930,27 @@ headless --quit exit 0；--headless --import 零告警。
 - **tests/env_events_test.gd**（headless，退出码 0/1）：(a) 轴上 interf=1、2600m 垂距手算 0.5、
   4500m 0、派生数据手算、jamming 叠加 jammed；(b) EMP 冷却门控（emp 期间不重触发、cd 到期才
   第二波、cd 重置 [55,95]）；(c) 救援臂起/计数/跨零/解除/拒臂；(d) 种子确定性 200 tick 两遍一致。
+
+## Ledger W1/W3/W4 — 世界回绕接线 / 击杀标记生产 / 护盾回复乘数 (DONE, scene_test 8/8)
+
+**W1 world-wrap**：glue 持有 WorldWrap（world_wrap.gd @dbec950）实例；start_recon 补齐状态键
+（kill_marks/parts/anomalies/fac_bullets/ciws_ents/clouds/sea_clouds/ban_pool/texts/camera/
+airport 重定位追踪器/terrain_height_fn/sam_sites）；每帧 tick：kill mark 寿命推进 +
+prune_expired（t>2，上游 8980）+ wrap_world（±T_L/2=±24000 判定 → 27 类平移：player/camera/
+13 实体数组/missiles+trail/texts-with-x/单例/airport/clouds/sea_clouds/ban_pool）+
+world_shifted 事件平移视觉节点（设施 mi 节点 + 云海 Sprite3D 经 register_visual 注册；
+enemy_manager 池节点经 vid 同步自动跟随平移后实体）。玩家 hp≤0 边沿 → 2s 后
+glue.faf_respawn() → WorldWrap.faf_respawn 契约：落于**重定位后**机场坐标 + RESPAWN_Z_OFF
+650 / Y_OFF 150 / 地形下限 140（Unit-B3 审计契约）。scene_test T8：合成穿越 x=24500 →
+world_shifted + player x=-23500 + faf_respawn 于机场 (x, z+650)。
+
+**W3 kill-mark producer**：glue._produce_kill_marks——敌 dying 边沿（_pdy 内部字段，
+Dictionary 键按内容哈希不可作引用键实证）→ {label KILL}；设施 alive true→false 边沿
+（_palive）→ {label HIT}；main 的 tactical_overlay extras 由常量 [] 改为活数组
+combat_st["kill_marks"] → overlay KILL/HIT 菱形可见（kill_marks_active t>2 过期）。
+
+**W4 shield-regen multiplier**：main._regen_shield 裸 2.2·dt → ×MissionFlow.shield_regen_mul
+（easy 1.7 / hard 0.5 / normal 1.0，上游 5869）；难度活值经 title opts_changed → _mf_state。
+
+**验证**：scene_test 8/8（T8 新增）；23/23 套件绿；headless --quit exit 0；
+--headless --import 零告警；DEMO=2 回归截图与基线一致（shot_w123_demo2.png）。

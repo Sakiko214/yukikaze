@@ -180,12 +180,34 @@ func _run_tests() -> void:
 					_fail("T6", "overlay received no camera basis: %s" % str(ex.keys()))
 				else:
 					_pass("T6 (dome draw-first offset=%d + depth_draw_never; overlay cam basis fov=%.1f)" % [int(dome.sorting_offset), float(cam_b.get("fov", 0.0))])
+	# T8 — W1：合成回绕穿越（±24000）+ faf_respawn 落于重定位机场
+	const WW := preload("res://scripts/world/world_wrap.gd")
+	var wwx = main._glue.ww if main._glue != null else null
+	if wwx == null:
+		_fail("T8", "glue WorldWrap missing")
+	else:
+		var gst: Dictionary = main._glue.combat_st
+		gst["player"]["x"] = WW.HALF + 500.0
+		var evs: Array = wwx.wrap_world(gst)
+		if evs.is_empty() or str(evs[0].get("kind", "")) != "world_shifted":
+			_fail("T8", "wrap_world emitted no world_shifted at crossing")
+		elif absf(float(gst["player"]["x"]) - (WW.HALF + 500.0 - WW.T_L)) > 1e-6:
+			_fail("T8", "player not wrapped: %f" % float(gst["player"]["x"]))
+		else:
+			var revs: Array = wwx.faf_respawn(gst)
+			if revs.is_empty() or str(revs[0].get("kind", "")) != "respawned":
+				_fail("T8", "faf_respawn emitted nothing")
+			elif absf(float(gst["player"]["x"]) - float(gst["airport"]["x"])) > 1e-6 \
+					or absf(float(gst["player"]["z"]) - (float(gst["airport"]["z"]) + WW.RESPAWN_Z_OFF)) > 1e-6:
+				_fail("T8", "respawn not at relocated airport: %f,%f" % [gst["player"]["x"], gst["player"]["z"]])
+			else:
+				_pass("T8 (wrap crossing ±24000 shifts world; faf_respawn at relocated airport)")
 	# harness false-green guard
-	if results.size() != 7:
+	if results.size() != 8:
 		failures += 1
 		print("FAIL harness: only %d/7 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (7 tests)")
+		print("ALL PASS (8 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

@@ -80,6 +80,9 @@ var _demo4_started := false
 var _demo4_aimed := false
 var _confirm_done := false
 var _banshee_note: Label
+var _clouds_root: Node3D
+var _respawn_pending := false
+var _respawn_t := 0.0
 var _prev_dying: Dictionary = {}
 var _dead_prev := false
 var _player: Node3D
@@ -217,6 +220,14 @@ func _setup_glue() -> void:
 		mi.material_override = mm
 		mi.position = Vector3(float(f.get("x", 0.0)), float(f.get("y", 0.0)), float(f.get("z", 0.0)))
 		add_child(mi)
+		# W1：设施视觉节点注册随移（world_shifted 事件平移）
+		_glue.register_visual(mi)
+	if _clouds_root != null:
+		for c_v in _clouds_root.get_children():
+			var c: Node3D = c_v
+			_glue.register_visual(c)
+			var st_clouds: Array = _combat.st.get("sea_clouds", [])
+			st_clouds.append({"x": c.global_position.x, "z": c.global_position.z})
 
 func _capture_shot() -> void:
 	await RenderingServer.frame_post_draw
@@ -303,7 +314,8 @@ func _build_world() -> void:
 		add_child(_sky)
 	print("[main] stage: sky done (nosky=", _nosky, ")")
 	if not _noclouds:
-		add_child(SeaCloudsMod.build_sea_clouds())
+		_clouds_root = SeaCloudsMod.build_sea_clouds()
+		add_child(_clouds_root)
 	print("[main] stage: clouds done (noclouds=", _noclouds, ")")
 	if _prodbox:
 		var box := MeshInstance3D.new()
@@ -408,7 +420,9 @@ func _setup_audio() -> void:
 ## 上游 updatePlayer 护盾缓回：min(shieldMax, shield + 2.2·dt·diffMul)；diff normal=1.0。
 func _regen_shield(dt: float) -> void:
 	var p: Dictionary = _combat.st["player"]
-	p["shield"] = minf(float(p.get("shieldMax", 50.0)), float(p.get("shield", 0.0)) + 2.2 * dt)
+	# W4：上游 5869 shield += 2.2·dt·shieldRegenMul()（难度 1.7/0.5/1.0）
+	var srm := MissionFlow.shield_regen_mul(_mf_state) if not _mf_state.is_empty() else 1.0
+	p["shield"] = minf(float(p.get("shieldMax", 50.0)), float(p.get("shield", 0.0)) + 2.2 * dt * srm)
 	p["inv"] = maxf(0.0, float(p.get("inv", 0.0)) - dt)
 
 ## 上游 hurtPlayer（weapons.gd 8710）同律：dmg 12·diffMul、护盾优先、inv 0.6。
@@ -518,7 +532,25 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 	var hp_now := float(_combat.st["player"].get("hp", 100.0))
 	if hp_now <= 0.0 and not _dead_prev:
 		_audio.play("boom")
+		_respawn_pending = true          # W1：2s 后 faf_respawn 于重定位机场
+		_respawn_t = 2.0
 	_dead_prev = true
+	if _respawn_pending:
+		_respawn_t -= delta
+		if _respawn_t <= 0.0:
+			_respawn_pending = false
+			if _glue != null:
+				var revs: Array = _glue.faf_respawn()
+				for r_v in revs:
+					var re: Dictionary = r_v
+					if str(re.get("kind", "")) == "respawned":
+						_fc_st["pos"] = Vector3(float(re.get("x", 0.0)), float(re.get("y", 0.0)), float(re.get("z", 0.0)))
+				var p2: Dictionary = _combat.st["player"]
+				p2["hp"] = 100.0
+				p2["shield"] = 50.0
+				p2["alive"] = true
+				p2["inv"] = 1.0
+				_dead_prev = false
 	# 引擎声调制（上游 updateEngineSound）
 	_audio.update_engine(delta, float(_fc_st["speed"]), bool(_fc_st["ab"]), true, true, false)
 	# M 静音（InputBus mute 动作）
@@ -545,7 +577,7 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 		"player": {"x": _fc_st["pos"].x, "y": _fc_st["pos"].y, "z": _fc_st["pos"].z},
 		"lock_target": _combat.st["msl_target"],
 		"scan_target": enemies[0] if enemies.size() > 0 else null,
-		"kill_marks": [], "world_texts": [],
+		"kill_marks": _combat.st["kill_marks"], "world_texts": [],
 	}
 	_overlay.feed(_last_hud, extras)
 
