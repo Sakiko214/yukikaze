@@ -1,10 +1,11 @@
 # b4_model.gd — P5 deferred visual：B4 中继机体移植（index.html spawnB4 6874-6894 当前锚点）。
 # 上游：grp = normalizeGroup(createYukikaze9(), 5, 2.2, 6)（与玩家同款 FFR-31MR 同型机）；
 # traverse 白色识别面（线性色 r,g,b 均 >0.6）交替改 青绿 0x58d6c2 / 琥珀 0xe6b830 识别条纹；
-# 加 B4 标签 sprite（makeB4Tag 6856-6872：canvas 纹理 sprite，scale 26×13，位置 (0,1.6,0)）；
-# attachJetFlame(grp, JET_NOZZLES.yuki, 'faf', 1.6, 1) 共用尾焰。
-# 本移植偏差（记录）：① 标签用 Label3D 替代 canvas sprite（字体栅格化/ billboard 延后集成）；
-# ② 尾焰 deferred——Godot 树无 flame 模块（grep flame 无命中），集成单元补 attachJetFlame 等价物。
+# 加 B4 标签（makeB4Tag 6856-6872：canvas 纹理 → Sprite3D + ImageTexture 等价——
+# 128×64 手排 'B4' 字形 _tag_texture()，billboard，scale 26×13 → 26/128 比例，
+# 位置 TAG_POS (0,1.6,0)）——3b084da 已落地（旧头注「Label3D 替代」陈旧，卫生扫查刷新）；
+# 尾焰：W9 jet_flame 模块——集成侧（main.gd _flame_b4）attachJetFlame 等价物挂 b4 节点
+#（旧头注「deferred」陈旧）。
 class_name B4Model
 extends RefCounted
 

@@ -109,7 +109,7 @@ class _Builder:
 	var section := "hull"
 	var nan_verts := 0
 	var clamped_verts := 0
-	var _lcg_s := 1234567
+	var _lcg_box := {"s": 1234567}
 
 	# ---- primitives（上游 box/cyl/loft/poly 工具，_Builder 私有）----
 
@@ -447,14 +447,11 @@ class _Builder:
 
 	func loft_x(mat_key: String, sections: Array) -> void:
 		add(mat_key, _loft_geometry("x", sections))
-	# JS 双精度 LCG 语义（上游 5297-5303：s·1103515245 超 double 精确范围——
-	# float64 乘法 + mod 2^31 复现上游实际行为）
+	# 共享 LCG（YukikazeLcg——fmod 双精度语义，上游 5297-5303 同律；
+	# 本函数原即该律，改为共享实现——卫生扫查 LCG 一致性统一）
 
 	func lcg() -> float:
-		var prod := float(_lcg_s) * 1103515245.0 + 12345.0
-		var r: float = fmod(prod, 2147483648.0)
-		_lcg_s = int(r)
-		return float(_lcg_s) / float(0x7fffffff)
+		return YukikazeLcg.next(_lcg_box, 1234567)
 
 	func finger_seg(mat_key: String, len: float, w0: float, h0: float, w1: float, h1: float,
 			x: float, y: float, z: float, yaw: float, pitch: float = 0.0) -> void:

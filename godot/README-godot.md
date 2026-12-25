@@ -1987,3 +1987,22 @@ ARM64 进程在 ARM64 OS 上为原生加载（Prism 仅介入 x86/x64-on-ARM64�
 （arm64 exe 100 MB / x64 112 MB / apk 84 MB）；按上列命令再生。
 
 **验证**：--headless --import 零告警（preset.3 解析通过）；40/40 套件全绿。
+
+## 卫生扫查延迟项闭合（LCG 一致性 / b4 头注 / main.gd 延后注记）
+
+**LCG 一致性（统一为 fmod 双精度路径）**：9657688 扫查发现的 weapons int64-exact LCG 与
+banshee fmod LCG 双实现 → 统一为共享 `scripts/core/lcg.gd`（class_name YukikazeLcg，
+fmod 路径：prod=float(s)·1103515245+12345 → fmod(prod,2^31)）。依据：上游 index.html 律
+`s=(s*1103515245+12345)&0x7fffffff` 在 JS 中为 double 取整语义（乘积 >2^53），fmod 路径逐位
+复现；平价注入律（weapons_parity :67-72 / gen_ref 参考）与 banshee 细节件本即 fmod——fmod 是
+「已匹配更多测试期望」的一侧；weapons int64 为离群侧。各模块缺省种子保留（weapons
+0x2545F491、banshee 1234567）；weapons_test 自注入 rng（Park-Miller holder）+ 不等式断言 →
+默认序列未钉死，统一不破坏测试（40/40 绿实证）。weapons._rng 注入分支不变。
+
+**b4_model.gd 头注刷新**：旧偏差注记①「Label3D 替代 canvas sprite」②「尾焰 deferred」均陈旧
+——① 3b084da 已落地 Sprite3D+ImageTexture（_tag_texture 128×64 手排字形/billboard/TAG_POS）；
+② W9 jet_flame 模块集成侧挂尾焰（main.gd _flame_b4）。头注已改写为当前状态。
+
+**main.gd 延后注记（yuki lane，未编辑）**：9657688 扫查项——未用变量 `_prev_agl`(main.gd:95)
+/`_demo4_started`(:107) 与生产路径常开 print（:344,722,803,833,840,859,862 等 stage/perf/
+photo/demo 日志）延后给 main.gd 所有者（yuki lane）处理；本单元所有权不含 main.gd。
