@@ -1,6 +1,67 @@
 # Yukikaze Godot Port
 
 Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本目录为 scripts-first 骨架：场景与脚本分阶段加入。
+整合 pass（2026-12-25 @ 3062120）：顶部「当前状态」为单一事实源；各阶段节为历史记录
+（陈旧内联事实已就地修正并标注）；偏差唯一索引见「偏差索引」；历史性能表合并于文末
+「性能附录」；陈旧 phased-plan 表已删；Layout 按当前树重生成。
+
+## 当前状态（整合块 @ 3062120；取代下文分散内联事实）
+
+- **引擎钉**：Godot 4.8-stable（便携 exe + sha256 见 Engine pin 节）。
+- **可玩模式**：标题屏 + 3  playable 模式 recon / faf / banshee（title_ui → mission_flow →
+  integration_glue；W9/W10-W17 全接线）。
+- **测试套件**：38 个 `*_test.gd`（`ls godot/tests/*_test.gd | wc -l` = 38）；scene_test 24 断言
+  （TL-baseline/TL-low/TL-low-em 于 997b506 加入）；严格平价参考 gen_ref2/3/4
+  （radio/hud/weapons/enemy-AI 回放）。各历史节的 "N/N green" 为该单元当时计数。
+- **单一当前性能基线**（窗体 RTX Spark N1X；低配 = YUKIKAZE_LOWSPEC=1：content_scale 0.6 +
+  terrain grid 65 + cull 15 km + lod_bias 1；vsync off 除注明）：
+
+  | mode | 基线 prims/vis | 基线 fps | 低配 prims/vis | 低配 fps |
+  |---|---|---|---|---|
+  | title | 0 / 1 | 59.8 | 0 / 1 | 未测 |
+  | recon | 43971 / 414 | 60.0 (min 60.0) | 18908 / 390 | 743.8（997b506，vsync off） |
+  | faf | 39697 / 320 | 59.6 | 未测 | 未测 |
+  | banshee | 56351 / 425 | 59.6 | 未测 | 未测 |
+
+  历史表（W16a/W16b/W18/W19/PERF-LOWSPEC）合并于文末「性能附录」。
+- **cull/LOD/低配律**：基线 cull 20000 m（敌机 CULL_DIST + FAC_CULL_DIST）；低配收紧 15000 m
+  （LowSpecMode.cull_dist scale 0.75——覆盖律，非第二基线）。敌机 LOD 档 <5/5-12/12-20 km =
+  tier 0/1/2、>20 km 剔除；迟滞 ±500 m；节流 0.5 s；低配 lod_bias +1（clamp 0..2）。
+  terrain grid 基线 129 / 低配 65。content scale 基线 1.0 / 低配 0.6（mode 2 VIEWPORT +
+  显式 css=窗口×factor）。
+- **偏差索引**：见「偏差索引」节（D1-D10 唯一权威；各节偏差段指向该表）。
+- **整合时在途**：无——yuki-audit 低配 main.gd 接线已落 997b506；yuki-unity-probe
+  JDK/SDK + APK 已落 3062120。
+- **已知陈旧头（非本文件所有者）**：scripts/model/b4_model.gd 头 6-7 行仍称 "Label3D /
+  尾焰 deferred"——代码已于 3b084da 改 Sprite3D+ImageTexture、flame 模块 6becc23 + W9
+  接线 b4 尾焰；头刷新待 b4 所有者。
+
+## Gates（CI-style，exit 0 iff pass）
+
+- Three.js：`node tools/check.js`；`SMOKE_MODE=title node tools/smoke.js`；
+  `SMOKE_MODE=gameplay node tools/smoke.js`；`node tools/input-probe.js`。
+- Godot 并行套件循环（CI godot job，4c59863）：xargs -P 4 遍历 godot/tests/*_test.gd，
+  每实例独立 XDG_DATA_HOME 隔离，单套件 timeout 240，`SUITE <name> rc= duration=` 摘要行，
+  任一非零 → 作业 exit 1。本地 38 套件墙时：并行 ~13 s vs 串行 ~34 s。
+- 单套件：`godot_console.exe --headless --path godot -s tests/<name>.gd`。
+- `--headless --quit --path godot` exit 0；`--headless --import` 零告警。
+
+## 偏差索引（D1-D10 唯一权威；各节偏差段指向此表）
+
+| # | 偏差 | 状态 | 证据 |
+|---|------|------|------|
+| D1 | 循环引擎声 vs 实时振荡器 | DOCUMENT | audio_bus.gd:6-9；调制律 1:1（update_engine） |
+| D2 | 指数高度雾近似线性雾 | DOCUMENT | main.gd:329-333；density 1.2e-5 + 高度参数（P2d 修正后） |
+| D3 | 低多边形 faf/dk/mimic 几何代配 | DOCUMENT | enemy_model.gd:24-36；规格驱动 |
+| D4 | 上游怪癖保留（每帧重掷 / laserT 停减） | DOCUMENT | enemy_ai.gd:894；enemy_manager.gd:248 |
+| D5 | X 键双重身份 | DOCUMENT | input_bus.gd:40-44 |
+| D6 | 女妖可达集结束条件 | DOCUMENT | banshee.gd:8,182-183 |
+| D7 | 世界回绕契约锁测试 | DOCUMENT | tests/world_wrap_test.gd |
+| D8 | 地形边缘淡入雾色（未缩放世界单位） | DOCUMENT | terrain_visual.gd:198-200 ≡ 上游 840 |
+| D9a | b4 标签 Label3D | FIXED 3b084da | Sprite3D+ImageTexture canvas 等价；b4_model.gd:53-105（头注陈旧待所有者刷新） |
+| D9b | 喷焰相位确定性 | DOCUMENT | 上游 Math.random()·9/attach；port 暴露 phase 参数 |
+| D9c | 程序化喷焰纹理 | FIXED 3b084da | stop 表逐字对齐上游 7257-7326；丝纹/噪声省略 |
+| D10 | 女妖 "coming online" 残留注记 | RESOLVED 5fe7f19（W17） | 注记移除；W7 占位盒被 W9 BansheeModel 取代 |
 
 ## Engine pin
 
@@ -136,6 +197,8 @@ functionSourceHashes 对比已提交 meta **0/34 差异**；terrain_ref/flight_r
 贴图 + 26 个 Sprite3D，上游位置/尺度/透明度范围）。`scripts/main.gd` 集成：光照/环境近似上游
 （sun DirectionalLight3D @(-400,900,-600)；HemisphereLight→AMBIENT_SOURCE_COLOR 0xcfe8ff×1.2；
 线性 Fog(6000,30000)→指数雾 density 0.0001 近似；setClearColor 0x103f34→BG_COLOR）。
+[整合修正：P2d 已改 density 1.2e-5 + fog_height 20000/height_density 1e-6，main.gd:333；
+见偏差索引 D2。]
 
 **截图钩子**（共享基础设施，`--` 后自定义参数）：
 `YUKIKAZE_SHOT=<abs.png>`（必需才捕获）、`YUKIKAZE_SHOT_FRAMES=<n>`（默认 90）、
@@ -415,31 +478,22 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
 平价测试命令（exit 0 当且仅当全过）：
 `godot_console.exe --headless --path <godot dir> -s tests/enemy_manager_test.gd`
 
-## Phased plan
-
-| Phase | Scope | Status |
-|---|---|---|
-| P1a | input layer (键位绑定/鼠标操控) | **DONE** — 6/6 tests, commit on loop |
-| P1b | flight model port (integrateFlightSpeed + attitude) | **DONE** — terrain+speed 1:1 ports, parity tests green, commit on loop |
-| P2a-1 | terrain visuals + sky + sea clouds + screenshot hook | **DONE** — 3/3 tests, windowed shot verified |
-| P2a-2 | player model + chase camera standalone ports | **DONE** — 29/29 tests; main.gd 集成 **DONE (P2a-3)** |
-| P2a-3 | flight control port + scene integration (flyable) | **DONE** — 5/5 tests, demo shot verified |
-| P2b-LOGIC | weapons/ballistics/lock standalone logic ports | **DONE** — 49/49 behavior-contract tests; main.gd 集成 pending |
-| P2 | HUD + weapons | pending |
-| P3-AI-1 | enemy AI state machine standalone port | **DONE** — 77/77 behavior-contract tests; main.gd 集成 pending |
-| P3-AI-2 | spawn systems/friendlies/DK/director/recon standalone ports | **DONE** — 70/70 tests; main.gd 集成 pending |
-| P3-integration | enemy/friendly manager + low-poly enemy models | **DONE** — 22/22 tests; main.gd 接线 pending（yuki-unity-probe mid-P2d） |
-| P3-banshee | 女妖视觉模型移植（X 形舰体/引擎舱/机翼） | **DONE** — 4/4 test groups green（12388 tris/11 meshes；standalone，main.gd 接线 pending） |
-| P3 | AI + modes | pending |
-| P4 | audio + facilities | pending |
-
 ## Layout
 
-- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/ai/` = P3-AI-1/P3-AI-2, `scripts/game/enemy_manager.gd` = P3-integration, `scripts/model/banshee_model.gd` = P3-banshee, `scripts/main.gd` = 场景根)
-- `scenes/` — `.tscn` scenes (`main.tscn` = P1b 最小可运行场景，run/main_scene)
-- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2, `weapons_test.gd` = P2b-LOGIC, `enemy_ai_test.gd` = P3-AI-1, `spawn_test.gd` = P3-AI-2, `enemy_manager_test.gd` = P3-integration, `banshee_model_test.gd` = P3-banshee)
-- `tests/refs/` — 版本化地面真值（gen_ref.js + terrain/flight/meta JSON）
-- `.godot/` — engine cache, git-ignored
+- `scripts/` — GDScript sources：input/（P1a：input_bus/mouse_look/touch_stick）、flight/
+  （P1b：terrain/flight_model/flight_control/player_stub）、visual/（P2a-1 terrain_visual/sky_dome/
+  sea_clouds + jet_flame 6becc23）、model/（player/enemy/awacs/b4/banshee/airfield_model +
+  geometry_helpers）、camera/（chase_camera/photo_obs）、combat/（weapons/lock_system）、
+  radio/（radio_bus/radio_audio）、hud/（hud_data/hud_panel/tactical_overlay）、audio/
+  （sfx_synth/audio_bus）、ai/（enemy_ai/spawn_system）、world/（facilities/world_wrap）、
+  recon/（pod_scan）、game/（combat_manager/enemy_manager/mission_flow/title_ui/integration_glue/
+  faf_mode/banshee/env_events/world_texts/mouse_aim_law/anomaly_tutorial/low_spec）；main.gd 场景根
+- `scenes/` — main.tscn（run/main_scene）+ 预览场景（hud/tactical/title）
+- `tests/` — 38 个 `*_test.gd` + parity/（gen_ref2/3/4 + radio/hud/weapons/enemy_ref json）+ refs/
+  （gen_ref.js + terrain/flight/meta json）
+- `tools/` — perf_harness.gd/.tscn（W16a 测量仪器）
+- `shaders/` — bloody_road.gdshader
+- `.godot/` — engine cache, git-ignored；`build/` — APK 导出产物, git-ignored（3062120）
 ## P2b-U1 — RadioBus port (DONE, 6/6 headless tests green)
 
 `scripts/radio/` — `radio_bus.gd`（index.html 内联脚本 #1 `createRadio` ~136-395 的 1:1 逻辑移植：
@@ -640,6 +694,8 @@ SFX 轮询触发：shoot（弹体增边沿，0.05s 节流）、msl（导弹增�
 hurt（guard 拉起）、bigboom（敌 dying 边沿）、boom（hp 归零边沿）、M 键静音（InputBus mute）。
 未能接线（记录）：msl_pulse（需敌方导弹 <2500——移植仅友弹）、banshee_rumble / laser_hum
 （需 AI/生成单元敌机与友机激光——P3 接入后轮询补线）、flare 无上游 sfx 案例。
+[整合修正：msl_pulse/banshee_rumble/laser_hum 已于 W8 4685285 接线（main.gd:106-120，
+冷却 0.55/2.5/0.2）。]
 
 **雾核对（verdict）**：上游 RECON 线性雾 `THREE.Fog(0x103f34, 12000, 65000)`
 （index.html 11765 + 11864 setMode 赋值；FAF 6000/48000；初始 6000/30000）。
@@ -747,6 +803,7 @@ Camera3D global_basis}, player, lock_target=msl_target, scan_target=enemies[0], 
 
 **enemy_manager.gd 未落地**（scripts/ai/ 现有 enemy_ai.gd + spawn_system.gd，P3-AI-2 @6f40f36；
 git log -4 无 enemy_manager 提交）→ DEMO=3 与敌机接线 **deferred**，待 yuki-audit P3-integration。
+[整合修正：已落地 ada5483 并于 P5 接线（main.gd:189-196）；DEMO=3 活。]
 
 `tests/scene_test.gd` T6：穹顶 sorting_offset<0（先绘）+ shader 源含 depth_draw_never（深度写关）
 + 半径 ≥30000（遮挡修正）+ TacticalOverlayLayer 存在且收到相机基（cam.forward/fov）。
@@ -816,6 +873,7 @@ mode_start("recon",false)；FAF 空战模式（低空）→ ("faf",false)；女�
 **套件状态**：17/18 绿（含本单元 mission_flow_test）；enemy_manager_test（3 asserts）、
 banshee_test（parse error）、faf_mode_test 为兄弟单元未提交 WIP（git ?? 未跟踪；yuki-audit
 mid-P3 / yuki-setup mid-Banshee / yuki-input mid-FAF）——非本单元引入。
+[整合修正：历史计数；当前 38/38 绿（见当前状态块）。]
 
 ## BANSHEE（巨型空中母舰 / 部位破坏 / 防御炮塔）
 
@@ -893,6 +951,8 @@ ciwsEnts/fakeEchoes/killMarks 随移亦按审计图增补——当前 index.html
   update_faf_world（glue 胶层相位开关）。
 - DEFER：banshee（banshee.gd 兄弟 WIP → 标题按钮 "coming online" HUD 注记，偏差记录）；
   world-wrap（实体周期回绕——defer，记录）；spawnAwacs/spawnB4 视觉节点（defer，记录）。
+  [整合修正：三项均已落地——banshee W7/W9 + 注记移除 5fe7f19（W17）；world-wrap W1 6965d9c；
+  awacs/b4 视觉 W9 c9f193c。]
 - 集成胶层 scripts/game/integration_glue.gd：会话子系统实例持有 + 每帧 tick 编排
   （pod/facilities/enemy_manager/faf）+ DEMO 脚本靶。
 
@@ -995,7 +1055,8 @@ camClearOther/restoreCam 10083-10089、updateCamera 优先级 10253-10255。接�
   白色识别面（albedo r,g,b>0.6）交替改琥珀 0xe6b830/青绿 0x58d6c2（per-mesh 克隆经 surface override，
   上游 o.material.clone() 同律）+ B4 标签。**偏差记录**：① 标签用 Label3D 替代 canvas sprite
   （billboard/字体栅格化延后集成）；② 尾焰 deferred——Godot 树无 flame 模块（attachJetFlame 等价物
-  待集成单元）。
+  待集成单元）。[整合修正：① FIXED 3b084da（Sprite3D+ImageTexture）；② flame 模块 6becc23 +
+  W9 接线——见偏差索引 D9a/D9b。]
 - **tests/awacs_model_test.gd**（headless，退出码 0/1）：(a) 23 个上游节点名存在且网格三角形 >0
   （实测 48 网格/2372 三角形）；(b) radome 独立网格在脊背顶 2.23 之上（radar y=3.17）；
   (c) 全部 Node3D origin+basis 有限；(d) b4 网格 >0、变换有限、条纹改色 10 面、标签存在；
@@ -1113,9 +1174,9 @@ _damage_player（护盾先扣）、kills→score；faf player pos/quat/speed 镜
 `mf.banshee or mf.mode=="banshee"` 边沿 spawn_banshee（announce→comm）；部位命中：
 玩家子弹 6/导弹 40 对 hull 球（HULL_SPHERE 14500）门限内 → `apply_part_damage`（部位球
 = center + o·PART_SCALE(1.5)，半径 r·1.5+12）→ part_hit 事件；update_banshee 巡航/死亡/
-finish（score 9000→mf score）+ update_banshee_defense（CIWS/AAM radio）。视觉：
-banshee_model.gd 未落地（untracked）→ main 侧占位盒（1200×260×3200 暗灰 BoxMesh）随
+finish（score 9000→mf score）+ update_banshee_defense（CIWS/AAM radio）。视觉：banshee_model.gd 未落地（untracked）→ main 侧占位盒（1200×260×3200 暗灰 BoxMesh）随
 banshee 坐标随动；截图可见占位盒与 "[BANSHEE] WARNING // 巨型空中航母 BANSHEE" 通讯行。
+[整合修正：W9 c9f193c 以 BansheeModel.build_banshee_obj 取代占位盒。]
 spawn 门限修正史：首版以 current 非空为 tick 前提 → 鸡生蛋（spawn 永不可达）；改无条件
 tick（内部 spawn）。
 
@@ -1269,7 +1330,7 @@ flight_st["pos"]，使下一帧镜像与回绕一致。
 -48000 平移 → life 过期移除）；32/32 套件绿 + **enemy_parity_test 21 FAIL 为 HEAD
 既有红**（stash 对照实证与本次改动无关，yuki-input 敌机平价在途）；--headless --quit
 exit 0；--import 零告警；DEMO=2 回归截图与基线一致（shot_w12_demo2.png，400 帧无击坠
-故无世界文字，符合预期）。
+故无世界文字，符合预期）。[整合修正：parity 红已于 0b0e5f4 修复转绿。]
 
 ## PERF（W16a 性能测量 harness 与四模式基线）
 
@@ -1294,15 +1355,8 @@ busy，直接 add_child 会失败），首帧后 `_on_mode_start(mode, mode=="ba
   harness 场景无法从导出包运行；导出包性能待 main.gd 所有者加 YUKIKAZE_PERF=1 环境钩子
   在游戏循环内 dump 同构 JSON（后续单位）。
 
-### 基线表（本机窗口化、RTX Spark N1X 真实 GPU——非 SwiftShader；低配目标为核显，
-### harness 为测量仪器，缓解在后）
-| mode | seconds | fps_avg | fps_min | fps_p95 | primitives_avg | nodes_avg | visible_instances_avg |
-|---|---|---|---|---|---|---|---|
-| title | 10 | 59.7 | 58.1 | 60.0 | 0（UI-only 基线） | 43 | 1 |
-| recon | 10 | 59.3 | 57.5 | 60.0 | 43935 | 698 | 422 |
-| faf | 10 | 59.9 | 59.0 | 60.1 | 39735 | 554 | 321 |
-| banshee | 10 | 59.9 | 59.1 | 60.0 | 56315 | 711 | 433 |
-vsync 封顶 ~60；banshee 三角形量最大（56.3k），为低配首优化目标。
+### 基线表 → 性能附录 T1（本机窗口化、RTX Spark N1X 真实 GPU——非 SwiftShader；低配目标为核显，
+### harness 为测量仪器，缓解在后）。vsync 封顶 ~60；banshee 三角形量最大（56.3k），为低配首优化目标。
 
 ### 缓解 backlog（低配核显）
 - 设施基元合并/实例化（facilities 每 faction 合并网格，先例 df2f807 CIWS 静态合并）。
@@ -1336,6 +1390,7 @@ mouse_aim OFF 时保持不变（frozen 集 ¬mouseAim.on 门控）。
 **验证**：scene_test 20/20（T20：F 双向切换 + 手算杆量 rx=0.21/ry=−0.105/hold=0.15 +
 photo 冻结 + unlocked 门 + 解锁重置）；34/34 套件绿 + enemy_parity 21 FAIL 为 HEAD
 既有红（yuki-input 在途，无新增失败）；--headless --quit exit 0；--import 零告警；
+[整合修正：parity 红已于 0b0e5f4 修复转绿。]
 DEMO=5 FAF 回归截图与基线一致（跑道/塔台/机库/接地 + 喷焰 + FAF 教程通讯行）。
 
 ## PARITY-3（武器/导弹制导律严格参考回放）
@@ -1420,6 +1475,7 @@ YUKIKAZE_PERF_MODE=recon|faf|banshee 时经 call_deferred 复用 _on_mode_start 
 "YUKIKAZE_PERF_SECONDS=4" "YUKIKAZE_PERF_OUT=<Temp>/perf_editor_recon.json"` →
 fps_avg 59.90 / fps_min 59.67 / fps_p95 59.99 / primitives_avg 43935 / nodes_avg 697 /
 visible_instances_avg 422（perf_editor_recon.json，已读验）。
+[整合修正：43935/422 为 W16b 接线前值；当前 recon 基线 43971/414（见当前状态块/性能附录）。]
 
 **导出 exe 调用（W20 用）**：
 `YUKIKAZE_PERF=1 YUKIKAZE_PERF_MODE=recon YUKIKAZE_PERF_SECONDS=10 YUKIKAZE_PERF_OUT=C:\path\perf_recon.json w9_playtest.exe`
@@ -1447,18 +1503,15 @@ yuki-audit 08f7a26 已落地，无新增失败）；--headless --quit exit 0；-
 - **前后对照**（perf_harness 10s 窗口；基线生成距离 <20km 故基线窗无剔除触发，剔除效果以
   探针验证：recon t=6s 敌机 +30km → visible 1→0，移回 → 1）：
 
-  | 模式 | vis 前 | vis 后 | primitives 前 | primitives 后 | fps_avg 前/后 |
-  |---|---|---|---|---|---|
-  | title | 1 | 1 | 0 | 0 | 59.7 / 59.8 |
-  | recon | 422 | 422 | 43935 | 43935 | 59.3 / 60.0 |
-  | faf | 321 | 320 | 39735 | 39697 | 59.9 / 59.6 |
-  | banshee | 433 | 433 | 56315 | 56315 | 59.9 / 59.6 |
+  | 前后对照 → 性能附录 T2（faf 的 −1/−38 为生成节奏抖动；剔除收益在敌机超 20km 时生效）。
 
   fps 保持 ~60（vsync 上限）；faf 的 −1/−38 为生成节奏抖动。剔除的可见实例收益在敌机
   超 20km 时生效（探针 + 测试 (d) 验证）。
 - 验证：--check-only 干净；35/35 套件绿（含新测试）；--headless --import 零警告。
 
 ## D9 / 上游保真 pass（差异分类与修复）
+
+[整合注：状态权威见顶部「偏差索引」；本节为 3b084da 当时的分类记录（历史）。]
 
 逐条复核 ledger D1-D10 + README 差异记录（863a936..当前树）：
 
@@ -1525,25 +1578,13 @@ W16a 基线在 RTX Spark N1X 真实 GPU 上测得（vsync 封顶 ~60）——本
   低分辨率光栅化后上采样窗口。驱动/方法/vsync/分辨率走命令行
   （`--rendering-driver opengl3`、`--disable-vsync`、`--resolution 1280x720`）。
 
-### 低配基线（gl_compatibility + scale 0.5 = 640×360 光栅化，vsync off 无封顶，
-### terrain 129² 默认，1280×720 窗口；两遍独立 10s 运行，机器有并发负载 → ±10-25% 波动）
-| mode | fps_avg（遍1/遍2/均值） | fps_min | fps_p95 | primitives | visible_instances |
-|---|---|---|---|---|---|
-| title | 2076 / 1722 / ~1899 | 1329 | 3252 | 0（UI-only） | 1 |
-| recon | 584 / 600 / ~592 | 384 | 638 | 43971 | 414 |
-| faf | 426 / 343 / ~384 | 312 | 452 | 39772 | 314 |
-| banshee | 551 / 450 / ~501 | 425 | 612 | 56351 | 425 |
+### 低配基线 → 性能附录 T3（gl_compatibility + scale 0.5 = 640×360 光栅化，vsync off 无封顶，
+### terrain 129² 默认，1280×720 窗口；两遍独立 10s 运行，机器有并发负载 → ±10-25% 波动）。
 
 最重模式（banshee 56.4k 三角形）最差一遍 450 fps = 60 目标 **7.5×**；全模式最差 343 fps
 = **5.7×**。vsync 开（W16a 同律）时封顶 ~60——本表为无封顶真实能力。
 
-### 分辨率缩放曲线（banshee，gl_compatibility，vsync off）
-| scale | 光栅化 | fps（遍1/遍2） |
-|---|---|---|
-| 0.25 | 320×180 | 515 |
-| 0.5 | 640×360 | 551 / 450 |
-| 0.75 | 960×540 | 512 |
-| 1.0 | 1280×720 | 501 / 521（8s 遍 403） |
+### 分辨率缩放曲线 → 性能附录 T4（banshee，gl_compatibility，vsync off）。
 
 **曲线平坦（0.25→1.0 仅 ~±10% 且噪声主导）→ 瓶颈非填充率，为 draw-call/每帧开销**
 （425 可见实例 ≈ 425 draw call @ GL）——与 W16a backlog「draw-call 压缩优先」一致。
@@ -1591,6 +1632,8 @@ ScreenDrag 仅摇杆索引驱动杆量；摇杆释放归零杆量（此前任意
 **真机验证规程（Android/iOS）**：
 1. **mobile export preset 现状：不存在**——export_presets.cfg 仅 preset.0 Windows
    Desktop + preset.1 Linux。补法：Project → Export → Add → Android（iOS 同）；
+   [整合修正：preset.2 Android 已落地 22fb2ed；工具链 + APK 导出成功 3062120（见 MOBILE
+   工具链节）。]
    设 package name / keystore debug / min SDK ≥ 24；Godot mobile 需 android SDK +
    JDK + export templates 安装（`--headless --export-release Android <apk>`）。
 2. 安装后手势清单：① 左半屏按住拖动 = 虚拟摇杆（观察 HUD 姿态/roll 响应与
@@ -1672,7 +1715,8 @@ detail_hidden——跳过外羽流+马赫环）、剔除 20km→15km（远端实
 - **隔离机制（实证）**：Godot 4.8 CLI 无 --userdir 旗标（--help 实证）；Linux userdir 走
   XDG_DATA_HOME → 每实例独立 /tmp/gud-<suite>。项目 .godot 导入缓存为只读共享（--import
   步骤先行构建；-s 运行只读消费）——本地 N=4 三轮全绿无 stomp/无误判。
-- **墙时**：本地 29 套件串行 34s vs 并行 7-12s（≈3-4×）；CI godot job 含下载+导入约 2-3 分钟。
+- **墙时**：[整合修正] 串行 34s / 并行 7-12s 为 29 套件时实测；当前 38 套件并行 ~13 s；
+  CI godot job 全作业（含下载+sha512+导入+并行套件）实测 21 s（run 51746829423）。
 - **flake**：并行 N=4 三轮 + 编码验证轮全绿——历史 scene_test 负载 flake 未在 N=4 复现，
   无需序列化或容差调整（记录为观察结论）。
 
@@ -1684,6 +1728,9 @@ target_sdk 34（W23 规程下限）；landscape + immersive（游戏横向）；
 arm64-v8a（本机 ARM64 主目标）+ armeabi-v7a + x86_64；非 gradle 默认构建
 （use_gradle_build=false，android_release.apk 模板签名）；无自定义权限（默认集）；
 export_path build/android/yukikaze-android.apk。
+[整合修正 3062120：非 gradle 构建下 min_sdk/target_sdk 覆盖键被移除（"最小 SDK 只有在
+启用使用 Gradle 构建时才能覆盖"）——min-sdk 24 由 Godot 4.8 android 模板自带，
+target/compile SDK 36 由模板+build-tools 决定。]
 
 **工具链现状（2026-12-25 实测）**：
 | 项 | 状态 |
@@ -1772,3 +1819,26 @@ min-sdk 由 Godot 4.8 android 模板自带（24，满足 W23 规程）；target/
 **真机安装**：USB 调试 + `adb install -r build/android/yukikaze-android.apk`；
 或 APK 直传/Play 私有轨。运行后按 W23 手势规程验证触摸接线（左摇杆/右开火/
 双指连发/并行/屏心不动姿态）。
+
+## 性能附录（历史基线合并矩阵；当前基线见「当前状态」块）
+
+| # | 时代/仪器 | mode | prims | vis inst | fps_avg | 注 |
+|---|-----------|------|-------|----------|---------|----|
+| T1 | W16a 基线（窗体 RTX，vsync） | title | 0 | 1 | 59.7 | UI-only |
+| T1 | W16a | recon | 43935 | 422 | 59.3 | W16b 接线前 |
+| T1 | W16a | faf | 39735 | 321 | 59.9 | |
+| T1 | W16a | banshee | 56315 | 433 | 59.9 | 三角量最大 |
+| T2 | W16b 后（设施合并+剔除） | recon | 43935→43935 | 422 | 59.3/60.0 | 生成距离 <20km 窗内无剔除触发 |
+| T2 | W16b 后 | faf | 39735→39697 | 321→320 | 59.9/59.6 | 抖动 |
+| T2 | W16b 后 | banshee | 56315 | 433 | 59.9/59.6 | |
+| T3 | PERF-LOWSPEC a9a593c（gl_compat 0.5，vsync off） | title | 0 | 1 | ~1899 | 两遍均值 |
+| T3 | PERF-LOWSPEC | recon | 43971 | 414 | ~592 | |
+| T3 | PERF-LOWSPEC | faf | 39772 | 314 | ~384 | 最差遍 343 |
+| T3 | PERF-LOWSPEC | banshee | 56351 | 425 | ~501 | 缩放曲线平坦 ±10% |
+| T4 | 缩放曲线（banshee，gl_compat，vsync off） | 0.25/0.5/0.75/1.0 | — | — | 515 / 551·450 / 512 / 501·521 | 瓶颈非填充率 |
+| T5 | W19（stash A/B，recon） | recon | 43971 | 414 | 59.6→60.0 | LOD 于 <5km no-op（设计） |
+| T6 | 997b506 低配接线（0.6/grid65/cull15k/bias1，vsync off） | recon | 18908 | 390 | 743.8 | −57% prims vs 基线 |
+
+调和注：T1/T5 的 recon 43935/422 与 T2/T3 的 43971/414 之差 = W16b 设施 bucket 网格 +36 三角
+与 −8 超距设施实例（W16b 节注）；当前单一基线 = 当前状态块（43971/414/60.0）。
+
