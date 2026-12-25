@@ -1127,3 +1127,34 @@ laserT>0（DK 激光）→ `laser_hum`（0.2）。三键均存在于 sfx_synth �
 T11 音频边沿冷却置位）；28/28 套件绿；--headless --quit exit 0；--import 零告警；
 窗口截图 shot_w5_faf.png（跑道/塔台/机库、AGL 0m 接地、HUD 活值）与
 shot_w7_banshee.png（占位盒 + BANSHEE WARNING 通讯行）已读验。
+
+## W9 视觉接线里程碑 — 女妖模型 / 尾焰 / AWACS / B4 / 导出全流程 (DONE, scene_test 14/14)
+
+**女妖视觉**：占位盒（W7）替换为 `BansheeModel.build_banshee_obj(false)`（X 形舰体/引擎舱/
+机翼；VIS_SCALE 154.39 根缩放内置；markers=false 供游戏内）。坐标随 BansheeSystem 巡航律
+逐帧随动（W7 既有块），并 register_visual 纳入世界回绕平移。scene_test T12 断言 outer
+子树存在 "inner" 节点且子数 ≥3（非占位盒）。
+
+**尾焰（jet_flame @6becc23）**：玩家喷口 `JetFlame.attach_flame(_player,
+NOZZLES_YUKI, "faf", 1.6, 1.0)`；B4 同表同参（size 1.6/dir 1，phase 0.7）；敌机按
+enemy_manager `_active`（owner=vid ↔ 实体 `_vid`）挂尾 bbox 喷口 {0,0,4.6}、faction
+"jam"、size 0.8。perfLevel 律在 main 计算：fpsAvg EMA（0.95/0.05）<34→2、<48→1、否则 0；
+节流：玩家 clamp(speed/450 + ab·0.25)，B4 常数 0.8，敌机 clamp(spd/400, 0.2, 1)（spd 为
+enemy_ai 字段）。每帧 `update_flame(ref, throttle, dt, perf, camera_pos, gtime)`；
+_gtime 复用 W2 既有全局游戏时；敌机 vid 消失即回收 flame ref。
+
+**AWACS/B4**：mission_flow spawn 事件（{"t":"spawn","what":"awacs"/"b4"}）→
+`_spawn_support` 实例化 AwacsModel.build_awacs()（玩家左后 2600/上 900/前 2400）与
+B4Model.build_b4()（随玩家 -260/-30/+320 编队跟随），均 register_visual 入回绕；
+AWACS 雷达 `radarSpin`（find_child 递归取，缓存节点）rotation.y += 0.5·dt（上游 6852）。
+scene_test T13/T14 断言 flame_grp_0 挂玩家、B4+flame、awacs+radarSpin+b4 节点活。
+
+**W9 导出全流程**：`--export-release "Windows Desktop"` → w9_playtest.exe（105 MB，
+pack 内嵌）。导出体命令行参数须走 `-- "K=V"`（OS.get_cmdline_user_args 只收 -- 后参数；
+裸参数落 cmdline_args 导致首跑四连 0 截图——已修跑法）。四序列读验：
+w9_title.png（标题界面三按钮/滑杆/难度/HUD 开关）、w9_recon.png（侦察在飞：HUD 活值、
+目标框+锁定菱形、WSO 通讯行、地形）、w9_faf.png（FAF 跑道接地：跑道标线/塔台/机库、
+喷焰红橙光点可见）、w9_banshee.png（女妖近距：真实舰体 X 形 hull/机翼/引擎舱充满画面、
+玩家机尾焰橙点、BANSHEE WARNING 通讯行）。
+
+**验证**：scene_test 14/14；28/28 套件绿；--headless --quit exit 0；--import 零告警。

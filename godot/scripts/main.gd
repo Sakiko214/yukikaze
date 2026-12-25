@@ -35,6 +35,10 @@ const IntegrationGlue := preload("res://scripts/game/integration_glue.gd")
 const EnemyManagerCls := preload("res://scripts/game/enemy_manager.gd")
 const FafModeCls := preload("res://scripts/game/faf_mode.gd")
 const AirfieldModelCls := preload("res://scripts/model/airfield_model.gd")
+const JetFlameCls := preload("res://scripts/visual/jet_flame.gd")
+const BansheeModelCls := preload("res://scripts/model/banshee_model.gd")
+const AwacsModelCls := preload("res://scripts/model/awacs_model.gd")
+const B4ModelCls := preload("res://scripts/model/b4_model.gd")
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -120,6 +124,13 @@ var _clouds_root: Node3D
 var _af_root: Node3D
 var _ban_visual: Node3D
 var _audio_cds: Dictionary = {"msl_pulse": 0.0, "banshee_rumble": 0.0, "laser_hum": 0.0}
+var _flame_p: Dictionary = {}
+var _flame_b4: Dictionary = {}
+var _flame_enemy: Dictionary = {}      # vid → flame ref
+var _fps_avg := 60.0
+var _awacs_node: Node3D
+var _b4_node: Node3D
+var _awacs_radar: Node3D
 var _respawn_pending := false
 var _respawn_t := 0.0
 var _prev_dying: Dictionary = {}
@@ -232,6 +243,26 @@ func _on_mode_start(mode: String, banshee: bool) -> void:
 		_banshee_note.add_theme_font_size_override("font_size", 16)
 		_hud.add_child(_banshee_note)
 
+## W9：AWACS/B4 支援机视觉——spawn 事件实例化 + 回绕注册；雷达旋转与
+## B4 跟随在 _p2d_post_tick 逐帧执行（上游 6852 rotation.y += 0.5·dt）。
+func _spawn_support(what: String) -> void:
+	var pp: Vector3 = _fc_st.get("pos", Vector3.ZERO)
+	if what == "awacs":
+		if _awacs_node == null:
+			_awacs_node = AwacsModelCls.build_awacs()
+			_awacs_node.global_position = Vector3(pp.x - 2600.0, pp.y + 900.0, pp.z + 2400.0)
+			add_child(_awacs_node)
+			if _glue != null:
+				_glue.register_visual(_awacs_node)
+	elif what == "b4":
+		if _b4_node == null:
+			_b4_node = B4ModelCls.build_b4()
+			add_child(_b4_node)
+			if _glue != null:
+				_glue.register_visual(_b4_node)
+			_flame_b4 = JetFlameCls.attach_flame(_b4_node, JetFlameCls.NOZZLES_YUKI,
+				"faf", 1.6, 1.0, 0.7)
+
 func _consume_mf_events() -> void:
 	for e_v in _mf_state["events"]:
 		var e: Dictionary = e_v
@@ -241,6 +272,8 @@ func _consume_mf_events() -> void:
 					_audio.set_master_vol(float(e.get("v", 0.6)), float(e.get("ramp", 0.4)))
 			"exit_pointer_lock":
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			"spawn":
+				_spawn_support(str(e.get("what", "")))
 			_:
 				pass
 
@@ -423,6 +456,8 @@ func _setup_flight() -> void:
 	_player = $Player
 	_player.set_script(null)                       # 摘除 player_stub（tscn 不变）
 	_player.add_child(PlayerModel.build())
+	# W9：尾焰挂玩家喷口（NOZZLES_YUKI 模型局部坐标；上游 attachJetFlame 同参）
+	_flame_p = JetFlameCls.attach_flame(_player, JetFlameCls.NOZZLES_YUKI, "faf", 1.6, 1.0)
 	_fc_st = FlightControl.make_initial(
 		Vector3(Terrain.AF_X, 10500.0, Terrain.AF_Z), 320.0)
 	_chase = ChaseCamera.new()
@@ -488,6 +523,8 @@ func _hurt_player(dmg: float) -> void:
 	p["inv"] = 0.6
 
 func _step_flight(delta: float) -> void:
+	if delta > 0.0:
+		_fps_avg = _fps_avg * 0.95 + (1.0 / delta) * 0.05
 	if _player == null:
 		return
 	var held: Dictionary = {}
@@ -700,22 +737,59 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 				ban["z"] = float(_combat.st["player"].get("z", 0.0)) - 3000.0
 				ban["y"] = float(_combat.st["player"].get("y", 0.0))
 			if _ban_visual == null:
-				_ban_visual = Node3D.new()
-				_ban_visual.name = "BansheePlaceholder"
-				var bm := BoxMesh.new()
-				bm.size = Vector3(1200.0, 260.0, 3200.0)
-				var bmm := StandardMaterial3D.new()
-				bmm.albedo_color = Color(0.16, 0.17, 0.2)
-				var mi := MeshInstance3D.new()
-				mi.mesh = bm
-				mi.material_override = bmm
-				_ban_visual.add_child(mi)
+				# W9：真实女妖模型（X 形舰体/引擎舱/机翼；VIS_SCALE 根缩放内置）
+				_ban_visual = BansheeModelCls.build_banshee_obj(false)
 				add_child(_ban_visual)
+				if _glue != null:
+					_glue.register_visual(_ban_visual)
 			_ban_visual.visible = true
 			_ban_visual.global_position = Vector3(float(ban.get("x", 0.0)),
 				float(ban.get("y", 0.0)), float(ban.get("z", 0.0)))
 		elif _ban_visual != null:
 			_ban_visual.visible = false
+	# ---- W9：AWACS 雷达旋转 / B4 跟随 / 尾焰 perfLevel 律 ----
+	var perf_level := 2
+	if _fps_avg >= 34.0:
+		perf_level = 1 if _fps_avg < 48.0 else 0
+	if _awacs_node != null:
+		if _awacs_radar == null:
+			_awacs_radar = _awacs_node.find_child(AwacsModelCls.RADAR_SPIN_NAME, true, false)
+		if _awacs_radar != null:
+			_awacs_radar.rotation.y = float(_awacs_radar.rotation.y) + 0.5 * delta
+	if _b4_node != null:
+		_b4_node.global_position = Vector3(float(_fc_st["pos"].x) - 260.0,
+			float(_fc_st["pos"].y) - 30.0, float(_fc_st["pos"].z) + 320.0)
+	if not _flame_p.is_empty():
+		var thr_p := clampf(float(_fc_st["speed"]) / 450.0 \
+			+ (0.25 if bool(held.get("afterburner", false)) else 0.0), 0.0, 1.0)
+		JetFlameCls.update_flame(_flame_p, thr_p, delta, perf_level,
+			_camera.global_position, _gtime)
+	if not _flame_b4.is_empty():
+		JetFlameCls.update_flame(_flame_b4, 0.8, delta, perf_level,
+			_camera.global_position, _gtime)
+	if _em != null:
+		var ent_by_vid: Dictionary = {}
+		for e_v in _em.st.get("enemies", []):
+			var e2: Dictionary = e_v
+			ent_by_vid[int(e2.get("_vid", -1))] = e2
+		var live_vids: Dictionary = {}
+		for a_v in _em._active:
+			var a: Dictionary = a_v
+			var vid: int = int(a.get("owner", 0))
+			live_vids[vid] = true
+			var enode: Node3D = a.get("node", null)
+			if not _flame_enemy.has(vid):
+				if enode != null:
+					_flame_enemy[vid] = JetFlameCls.attach_flame(enode,
+						[{"x": 0.0, "y": 0.0, "z": 4.6}], "jam", 0.8, 1.0, float(vid))
+				continue
+			var ent: Dictionary = ent_by_vid.get(vid, {})
+			var ethr := clampf(float(ent.get("spd", 250.0)) / 400.0, 0.2, 1.0)
+			JetFlameCls.update_flame(_flame_enemy[vid], ethr, delta, perf_level,
+				_camera.global_position, _gtime)
+		for kv in _flame_enemy.keys():
+			if not live_vids.has(kv):
+				_flame_enemy.erase(kv)
 	# ---- W8：环境音频触发（上游冷却 0.55/2.5/0.2）----
 	_audio_triggers(delta)
 

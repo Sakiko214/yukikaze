@@ -271,12 +271,51 @@ func _run_tests() -> void:
 		_fail("T11", "msl_pulse/laser_hum cooldown not armed")
 	else:
 		_pass("T11 (msl_pulse + laser_hum edges armed; rumble needs banshee)")
+	# T12 — W9：女妖真实模型节点（inner 子树，非占位盒）
+	main._mf_state["banshee"] = true
+	for i in 8:
+		await process_frame
+	if main._ban_visual == null:
+		_fail("T12", "banshee visual node missing")
+	else:
+		if main._ban_visual.get_child_count() == 0:
+			_fail("T12", "banshee visual empty")
+		else:
+			var inner12n: Node = main._ban_visual.get_child(0)
+			if inner12n.name != "inner" or inner12n.get_child_count() < 3:
+				_fail("T12", "banshee visual is placeholder, not BansheeModel: %s" % inner12n.name)
+			else:
+				_pass("T12 (BansheeModel object with inner subtree)")
+	# T13 — W9：尾焰节点挂接（玩家 flame_grp_* + B4）
+	if main._flame_p.is_empty():
+		_fail("T13", "player flame ref empty")
+	elif main._player.get_node_or_null("flame_grp_0") == null:
+		_fail("T13", "flame_grp_0 not attached to player")
+	else:
+		main._spawn_support("b4")
+		for i in 4:
+			await process_frame
+		if main._b4_node == null or main._flame_b4.is_empty():
+			_fail("T13", "b4 node or flame missing")
+		else:
+			_pass("T13 (player + b4 flames attached)")
+	# T14 — W9：AWACS/B4 节点 + 雷达 spin 节点
+	main._spawn_support("awacs")
+	for i in 4:
+		await process_frame
+	if main._awacs_node == null or main._awacs_node.find_child(
+			preload("res://scripts/model/awacs_model.gd").RADAR_SPIN_NAME, true, false) == null:
+		_fail("T14", "awacs node or radarSpin missing")
+	elif main._b4_node == null:
+		_fail("T14", "b4 node missing")
+	else:
+		_pass("T14 (awacs + radarSpin + b4 nodes live)")
 	# harness false-green guard
-	if results.size() != 11:
+	if results.size() != 14:
 		failures += 1
 		print("FAIL harness: only %d/7 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (11 tests)")
+		print("ALL PASS (14 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)
