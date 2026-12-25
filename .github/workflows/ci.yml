@@ -42,9 +42,10 @@ jobs:
       - name: 输入探针 (tools/input-probe.js)
         run: node tools/input-probe.js
 
-  # Godot 无头测试门（移植线）: 硬性门禁 (P1b a0658ec 后三测试全绿)
+  # Godot 无头测试门（移植线）: 硬性门禁 — 循环跑全部 *_test.gd 套件
   godot:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - name: 下载 Godot 4.8-stable linux x86_64 并 sha512 校验
@@ -55,9 +56,18 @@ jobs:
           unzip -q Godot_v4.8-stable_linux.x86_64.zip
           chmod +x Godot_v4.8-stable_linux.x86_64
           ./Godot_v4.8-stable_linux.x86_64 --version
-      - name: input_test.gd
-        run: ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s tests/input_test.gd
-      - name: terrain_test.gd
-        run: ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s tests/terrain_test.gd
-      - name: flight_test.gd
-        run: ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s tests/flight_test.gd
+      - name: 全部测试套件循环 (godot/tests/*_test.gd)
+        run: |
+          fail=0
+          for f in godot/tests/*_test.gd; do
+            t=$(basename "$f" .gd)
+            start=$(date +%s)
+            ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s "tests/$t.gd" > "/tmp/$t.log" 2>&1 && rc=0 || rc=$?
+            dur=$(( $(date +%s) - start ))
+            echo "::group::$t (rc=$rc, ${dur}s)"
+            if [ "$rc" -ne 0 ]; then tail -30 "/tmp/$t.log"; fi
+            echo "::endgroup::"
+            echo "SUITE $t rc=$rc duration=${dur}s"
+            if [ "$rc" -ne 0 ]; then fail=1; fi
+          done
+          exit "$fail"
