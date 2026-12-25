@@ -17,7 +17,7 @@
 
 按「引擎改用 godot」指令移植的完整可玩版本：**Godot 4.8-stable**、Windows 优先
 （用户机器为 ARM64 Windows，另有 x64 交付物）。标题 → 三模式闭环、HUD / 音频 /
-视觉模型 / 触摸 / 暂停 / 教程全集成；42 个 headless 测试套件全绿；严格平价子系统
+视觉模型 / 触摸 / 暂停 / 教程全集成；43 个 headless 测试套件全绿；严格平价子系统
 （武器制导 / 敌机 AI / HUD / 无线电 / 飞行控制 / 世界回绕）带生成参考 + 回放测试。
 完整阶段账本 / 4.8 工具链怪癖 / 偏差索引见 **`godot/README-godot.md`**。
 
@@ -82,7 +82,7 @@ C:\pinoeer\tools\godot\godot_console.exe --headless --path godot --export-debug 
 C:\pinoeer\tools\godot\godot_console.exe --headless --path godot -s tests\<name>_test.gd
 ```
 
-当前 **42 个**套件（`godot/tests/*_test.gd`）全绿：input / terrain / flight /
+当前 **43 个**套件（`godot/tests/*_test.gd`）全绿：input / terrain / flight /
 flight_control / model / weapons / weapons_parity / enemy_ai / enemy_lod /
 enemy_manager / enemy_parity / spawn / radio / radio_parity / hud_data / hud_panel /
 hud_parity / facilities / facility_cull / mission_flow / faf_mode / env_events /
@@ -90,7 +90,8 @@ world_wrap / world_texts / audio / scene / photo_obs / pod_scan / tactical_overl
 airfield_model / awacs_model / banshee / banshee_model / jet_flame / anomaly_tutorial /
 low_spec / mouse_aim_law / presentation_interaction / touch_gameplay / window_size /
 boundary_probe（2608541 覆盖缺口闭合；7dc534f 扩展变异电池）/
-mouse_binding（106be95 鼠标轴接线，六组 live 合成事件断言）。
+mouse_binding（106be95 鼠标轴接线，六组 live 合成事件断言）/
+live_input_routing（2a18640 活输入路由补全，死键单源接线断言）。
 CI（`.github/workflows/ci.yml`）跑结构校验 + 冒烟 + 套件门禁。
 
 ---
@@ -106,7 +107,7 @@ CI（`.github/workflows/ci.yml`）跑结构校验 + 冒烟 + 套件门禁。
 │   ├── icon.svg                # 程序化窗口图标（零外部资产）
 │   ├── export_presets.cfg      # Windows Desktop / Windows ARM64 / Linux / Android 预设
 │   ├── README-godot.md         # 移植阶段账本 / 4.8 工具链怪癖 / 偏差记录 / Windows+MOBILE 节
-│   ├── scenes/ scripts/ shaders/ tests/   # tests/ = 42 个 headless 套件
+│   ├── scenes/ scripts/ shaders/ tests/   # tests/ = 43 个 headless 套件
 │   └── build/                  # 导出产物（gitignore）：windows/ android/
 ├── tools/                      # 质量门禁脚本（check.js / smoke.js / input-probe.js，Node）
 ├── assets/                     # README 截图（不参与页面运行）
