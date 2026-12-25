@@ -1158,3 +1158,33 @@ w9_title.png（标题界面三按钮/滑杆/难度/HUD 开关）、w9_recon.png�
 玩家机尾焰橙点、BANSHEE WARNING 通讯行）。
 
 **验证**：scene_test 14/14；28/28 套件绿；--headless --quit exit 0；--import 零告警。
+
+## PARITY（严格参考回放 / strict reference replay）
+
+生成器 `godot/tests/parity/gen_ref2.js`（零依赖 node）从 C:/pinoeer/自制游戏/index.html（Three.js 原件，只读）
+提取 radio IIFE 与 buildHUDData 闭包（36 个提取条目：函数/变量行/对象），vm 沙箱（seeded LCG 的 Math.random、
+虚拟 Date.now、AudioContext 振荡器记录器、THREE.Vector3 最小实现保持四元数律 live、createRadio 闭包内注入
+__inspect 暴露私有 rows/queue/cooldown/pendingWarn）产出 radio_ref.json（1200 步 @0.05）、hud_ref.json
+（empty/five/jam 三快照）、meta2.json（源哈希 + 闭包注记）。
+
+### STRICT parity（回放测试，逐值断言）
+- `tests/radio_parity_test.gd` × radio_ref.json：push 接受/冷却丢弃律、pendingWarn 冷却补播、beep
+  频率/类型多重集（warn=880Hz square ×2、info/chat=1320Hz sine、dim 静默）、cooldown 字典键值、
+  solid 行 alpha/age 律、ID 列表全同时的跨侧 alpha 精确比较。
+- `tests/hud_parity_test.gd` × hud_ref.json：empty/five 逐字段（contacts rel dx/dz + range/bearing 律、
+  warn 优先级、mslWarn/lock/pod/tgtCam 块、heading、caps、log 双律、uplink/link 区分、wing/relay/yuki/
+  autorun/link 对象、buffer/lost/adapt/glitch/interf/emp）、双跑确定性（池化）、jam 快照 LCG 复算
+  glitch+噪点律对 ref 精确。
+
+### BEHAVIOR-CONTRACT（文档在案的偏差，非逐值 parity）
+- RNG 隔离：ref=seeded LCG，移植=Godot RNG（seed_rng / rng_seed）→ life/glitch/噪点值不同；
+  以分布（radio life 均值/标准差/界）、LCG 复算（jam）、计数/边界比较。
+- life 驱动边界：fade 起点/队列晋升/行删除时机两侧差 ≤ 数步 → 行数容差 ≤2、队列容差 ≤2；
+  age 跨侧断言移除（age 在队列中冻结，上游律）。
+- log life<=0：原始保留（alpha 0 不可见行）、移植丢弃——双侧律各自断言。
+- uplink/link：原始 `link` 重复键被字符串 shadow（09c14ef 前形态）；移植镜像修复后形态
+  （link 对象 + uplink 字符串）。
+- mask/ewNear：移植为调用方预计算透传（state.mask_agl/mask/ew_near）；ref 计算律。
+- contacts range/bearing：移植附加（上游 rel() 仅 dx/dz）——law: range=hypot, bearing=atan2(dx,dz)。
+- 池化分配：值一致、分配剖面可不同（双跑确定性断言）。
+- 重新生成：`node godot/tests/parity/gen_ref2.js`。
