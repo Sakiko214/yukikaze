@@ -50,11 +50,58 @@ static func build_b4() -> Node3D:
 						int(STRIPE_A if stripe_n % 3 == 0 else STRIPE_B))
 					mi.set_surface_override_material(0, cloned)
 					stripe_n += 1
-	# B4 标签（上游 sprite → Label3D 偏差记录）
-	var tag := Label3D.new()
+	# B4 标签（上游 makeB4Tag 6856-6872：canvas sprite → Sprite3D + ImageTexture 等价；
+	# 背景 rgba(8,26,30,0.72) 矩形 + #58d6c2 描边 + #7ff0dd 'B4' 字形；billboard 与上游同）
+	var tag := Sprite3D.new()
 	tag.name = "b4_tag"
-	tag.text = "B4"
+	tag.texture = _tag_texture()
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	var tmat := StandardMaterial3D.new()
+	tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	tag.material_override = tmat
+	tag.scale = Vector3(26.0 / 128.0, 26.0 / 128.0, 1.0)   # 上游 spr.scale 26×13（2:1 纹理）
 	tag.position = TAG_POS
-	tag.font_size = 24
 	root.add_child(tag)
 	return root
+
+# 上游 canvas 128×64 等价：背景矩形 + 描边 + 手排 'B4' 字形（5×7 像素图 ×4）
+static func _tag_texture() -> ImageTexture:
+	if _tag_cache.has("b4"):
+		return _tag_cache.b4
+	var img := Image.create(128, 64, false, Image.FORMAT_RGBA8)
+	var bg := Color(8.0 / 255.0, 26.0 / 255.0, 30.0 / 255.0, 0.72)
+	for y in range(12, 52):
+		for x in range(128):
+			img.set_pixel(x, y, bg)
+	var border := Color(88.0 / 255.0, 214.0 / 255.0, 194.0 / 255.0, 1.0)
+	for x in range(128):
+		img.set_pixel(x, 13, border)
+		img.set_pixel(x, 14, border)
+		img.set_pixel(x, 49, border)
+		img.set_pixel(x, 50, border)
+	for y in range(13, 51):
+		img.set_pixel(1, y, border)
+		img.set_pixel(2, y, border)
+		img.set_pixel(125, y, border)
+		img.set_pixel(126, y, border)
+	var glyph := Color(127.0 / 255.0, 240.0 / 255.0, 221.0 / 255.0, 1.0)
+	var b_map: Array = ["11110", "10001", "10001", "11110", "10001", "10001", "11110"]
+	var f_map: Array = ["00010", "00110", "01010", "10010", "11111", "00010", "00010"]
+	var x0 := 42
+	for gy in range(7):
+		for gx in range(5):
+			if (b_map[gy] as String).substr(gx, 1) == "1":
+				for sy in range(4):
+					for sx in range(4):
+						img.set_pixel(x0 + gx * 4 + sx, 18 + gy * 4 + sy, glyph)
+			if (f_map[gy] as String).substr(gx, 1) == "1":
+				for sy in range(4):
+					for sx in range(4):
+						img.set_pixel(x0 + 24 + gx * 4 + sx, 18 + gy * 4 + sy, glyph)
+	var t := ImageTexture.create_from_image(img)
+	_tag_cache.b4 = t
+	return t
+
+static var _tag_cache: Dictionary = {}

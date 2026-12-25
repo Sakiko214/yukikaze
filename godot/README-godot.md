@@ -1457,3 +1457,25 @@ yuki-audit 08f7a26 已落地，无新增失败）；--headless --quit exit 0；-
   fps 保持 ~60（vsync 上限）；faf 的 −1/−38 为生成节奏抖动。剔除的可见实例收益在敌机
   超 20km 时生效（探针 + 测试 (d) 验证）。
 - 验证：--check-only 干净；35/35 套件绿（含新测试）；--headless --import 零警告。
+
+## D9 / 上游保真 pass（差异分类与修复）
+
+逐条复核 ledger D1-D10 + README 差异记录（863a936..当前树）：
+
+| # | 偏差 | 分类 | 证据 |
+|---|------|------|------|
+| D1 | 循环引擎声 vs 实时振荡器 | DOCUMENT | audio_bus.gd:6-9 偏差记录；调制律 1:1（update_engine） |
+| D2 | 指数高度雾近似线性雾 | DOCUMENT | main.gd:329-333；Godot 4 无线性雾 |
+| D3 | 低多边形 faf/dk/mimic 几何代配 | DOCUMENT | enemy_model.gd:24-36；规格驱动 |
+| D4 | 上游怪癖保留（每帧重掷/laserT 停减） | DOCUMENT | enemy_ai.gd:894；enemy_manager.gd:248 |
+| D5 | X 键双重身份 | DOCUMENT | input_bus.gd:40-44 |
+| D6 | 女妖可达集结束条件 | DOCUMENT | banshee.gd:8,182-183 |
+| D7 | 世界回绕契约锁测试 | DOCUMENT | tests/world_wrap_test.gd |
+| D8 | 地形边缘淡入雾色（未缩放世界单位） | DOCUMENT | terrain_visual.gd:198-200 ≡ 上游 840 |
+| D9a | b4 标签 Label3D → **FIX** | Sprite3D + ImageTexture canvas 等价 | b4_model.gd:53-105：背景 rgba(8,26,30,0.72) y12-52 + #58d6c2 2px 描边 + #7ff0dd 手排 B4 字形（5×7×4）；billboard=FULL；scale 26/128（上游 spr.scale 26×13）；test d6 改判 Sprite3D+纹理+billboard |
+| D9b | 喷焰相位确定性 | DOCUMENT | 上游 phase=Math.random()·9/attach；port 暴露 phase 参数；同相位视觉律相同；确定性为回放所需 |
+| D9c | 程序化喷焰纹理 → **FIX** | stop 表逐字对齐上游 canvas 7257-7326 | jet_flame.gd:40-119：STOP_OUTER 6 stop + 横向羽化 mask 5 stop（destination-in 同律）+ STOP_CORE/STOP_DIAMOND/STOP_GLOW + 菱形 source-over 白 0.85；丝纹/噪声仍省略（上游非确定性装饰）；test h1-h5 像素级断言 |
+| D10 | 女妖 "coming online" 残留注记 | DOCUMENT | main.gd:238-244（集成车道 W17） |
+
+窗体实证：YUKIKAZE_DEMO=4 窗体截图（Temp/d9_shot2.png）——recon HUD/雷达/地形/玩家机体在框，
+渲染管线与 W9 视觉接线无回归。

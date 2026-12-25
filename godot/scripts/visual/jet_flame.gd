@@ -37,6 +37,43 @@ static func detail_hidden(perf_level: int) -> bool:
 	return perf_level >= 1
 
 # ---- 程序化纹理（渐变+横向羽化；丝纹/噪声省略）----
+# 上游 canvas 渐变 stop 表（7257-7326 逐字；[pos, r, g, b, a] 0..1）
+const STOP_OUTER: Array = [
+	[0.00, 1.0, 0.965, 0.839, 0.95], [0.08, 0.784, 0.957, 1.0, 0.88],
+	[0.28, 1.0, 0.729, 0.376, 0.60], [0.55, 0.878, 0.376, 0.251, 0.34],
+	[0.80, 0.620, 0.212, 0.439, 0.14], [1.00, 0.471, 0.157, 0.392, 0.0],
+]
+const STOP_MASK_H: Array = [
+	[0.00, 0.0], [0.22, 0.45], [0.50, 1.0], [0.78, 0.45], [1.00, 0.0],
+]
+const STOP_CORE: Array = [
+	[0.00, 1.0, 1.0, 1.0, 1.0], [0.25, 0.824, 0.965, 1.0, 0.85],
+	[0.60, 0.549, 0.863, 0.961, 0.35], [1.00, 0.353, 0.706, 0.902, 0.0],
+]
+const STOP_DIAMOND: Array = [
+	[0.00, 0.941, 1.0, 1.0, 1.0], [0.45, 0.667, 0.933, 0.973, 0.55],
+	[1.00, 0.431, 0.784, 0.922, 0.0],
+]
+const STOP_GLOW: Array = [
+	[0.00, 1.0, 0.925, 0.745, 1.0], [0.35, 1.0, 0.588, 0.275, 0.55],
+	[1.00, 0.706, 0.235, 0.118, 0.0],
+]
+
+static func _grad(stops: Array, t: float) -> Color:
+	var tt := clampf(t, stops[0][0], stops[stops.size() - 1][0])
+	for i in range(stops.size() - 1):
+		var s0: Array = stops[i]
+		var s1: Array = stops[i + 1]
+		if tt <= float(s1[0]):
+			var f := 0.0
+			if float(s1[0]) > float(s0[0]):
+				f = (tt - float(s0[0])) / (float(s1[0]) - float(s0[0]))
+			return Color(
+			 lerpf(float(s0[1]), float(s1[1]), f), lerpf(float(s0[2]), float(s1[2]), f),
+			 lerpf(float(s0[3]), float(s1[3]), f), lerpf(float(s0[4]), float(s1[4]), f))
+	var ls: Array = stops[stops.size() - 1]
+	return Color(float(ls[1]), float(ls[2]), float(ls[3]), float(ls[4]))
+
 static func _tex(kind: String) -> ImageTexture:
 	if _tex_cache.has(kind):
 		return _tex_cache[kind]
@@ -45,28 +82,41 @@ static func _tex(kind: String) -> ImageTexture:
 		for x in range(32):
 			var c := Color(0.0, 0.0, 0.0, 0.0)
 			if kind == "outer":
-				# 纵向：根部（Godot v=0=顶行）白黄→青蓝→橙红→紫→透明；横向羽化
-				var v := float(y) / 31.0
-				var col := Color(1.0, 0.965, 0.84, 0.95).lerp(Color(0.47, 0.0, 0.39, 0.0), v)
-				var u := absf(float(x) / 31.0 - 0.5) * 2.0
-				var mask := clampf(1.0 - u * 0.55 - v * 0.1, 0.0, 1.0)
+				# 纵向 stop 表（Godot v=0=顶行=根部）× 横向羽化 mask（上游 destination-in 同律）
+				var col := _grad(STOP_OUTER, float(y) / 31.0)
+				var mask := _grad_mask_h(float(x) / 31.0)
 				c = Color(col.r, col.g, col.b, col.a * mask)
 			else:
-				# 径向：中心亮→边缘透明
 				var d := Vector2(float(x) - 15.5, float(y) - 15.5).length() / 15.5
 				if kind == "core":
-					c = Color(1.0, 1.0, 1.0, 1.0).lerp(Color(0.35, 0.7, 0.9, 0.0), d)
+					c = _grad(STOP_CORE, d)
 				elif kind == "diamond":
-					var dia := (absf(float(x) - 15.5) + absf(float(y) - 15.5)) / 15.5
-					c = Color(0.94, 1.0, 1.0, 1.0).lerp(Color(0.43, 0.78, 0.92, 0.0), minf(d, 1.0))
-					if dia < 0.8:
-						c.a = maxf(c.a, 0.85)
+					c = _grad(STOP_DIAMOND, d)
+					# 上游菱形 fill rgba(255,255,255,0.85) source-over
+					var dia := (absf(float(x) - 15.5) + absf(float(y) - 15.5)) / 13.0
+					if dia < 1.0:
+						# source-over: out = white·0.85 + c·(1−0.85)
+						var oa := 0.85 + c.a * 0.15
+						c = Color(
+						 (0.85 + c.r * c.a * 0.15) / oa,
+						 (0.85 + c.g * c.a * 0.15) / oa,
+						 (0.85 + c.b * c.a * 0.15) / oa, oa)
 				else:  # glow
-					c = Color(1.0, 0.925, 0.75, 1.0).lerp(Color(0.7, 0.24, 0.12, 0.0), d)
+					c = _grad(STOP_GLOW, d)
 			img.set_pixel(x, y, c)
 	var t := ImageTexture.create_from_image(img)
 	_tex_cache[kind] = t
 	return t
+
+static func _grad_mask_h(u: float) -> float:
+	var uu := clampf(u, 0.0, 1.0)
+	for i in range(STOP_MASK_H.size() - 1):
+		var s0: Array = STOP_MASK_H[i]
+		var s1: Array = STOP_MASK_H[i + 1]
+		if uu <= float(s1[0]):
+			var f := (uu - float(s0[0])) / (float(s1[0]) - float(s0[0]))
+			return lerpf(float(s0[1]), float(s1[1]), f)
+	return 0.0
 
 static var _tex_cache: Dictionary = {}
 

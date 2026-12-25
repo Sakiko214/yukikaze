@@ -20,6 +20,7 @@ func _init() -> void:
 	_t_c()
 	_t_d()
 	_t_e()
+	_t_h()
 	print("jet_flame_test: ", _fails, " failure(s)")
 	quit(0 if _fails == 0 else 1)
 
@@ -199,3 +200,32 @@ func _t_e() -> void:
 					bad += 1
 	_ck(bad == 0, "e1: 全部变换有限 (bad=%d)" % bad)
 	print("observed e: bad=", bad)
+
+func _t_h() -> void:
+	# D9 保真：纹理 stop 与上游 canvas 渐变对齐（index.html 7257-7326）。
+	# 采样点 (16,16)/(16,0) 相对纹素中心偏半像素：期望值按同一 d/u 用 stop 表手算。
+	var d_off := sqrt(0.5) / 15.5   # (16,16) 径向偏置
+	var glow_img: Image = Jet._tex("glow").get_image()
+	var cg: Color = glow_img.get_pixel(16, 16)
+	var cg_exp: Color = Jet._grad(Jet.STOP_GLOW, d_off)
+	_ck(_cdist(cg, cg_exp) < 2e-3, "h1: glow 中心=stop 律 (got %s exp %s)" % [str(cg), str(cg_exp)])
+	var outer_img: Image = Jet._tex("outer").get_image()
+	var co: Color = outer_img.get_pixel(16, 0)
+	var co_exp := Jet._grad(Jet.STOP_OUTER, 0.0)
+	var mo := Jet._grad_mask_h(16.0 / 31.0)
+	_ck(_cdist(co, Color(co_exp.r, co_exp.g, co_exp.b, co_exp.a * mo)) < 2e-3,
+		"h2: outer 根部中心=stop0×mask (got %s)" % str(co))
+	var ce: Color = outer_img.get_pixel(0, 0)
+	_ck(ce.a < 0.01, "h3: outer 边缘羽化 0 (got %.3f)" % ce.a)
+	var core_img: Image = Jet._tex("core").get_image()
+	var cc: Color = core_img.get_pixel(16, 16)
+	var cc_exp: Color = Jet._grad(Jet.STOP_CORE, d_off)
+	_ck(_cdist(cc, cc_exp) < 2e-3, "h4: core 中心=stop 律 (got %s)" % str(cc))
+	var dia_img: Image = Jet._tex("diamond").get_image()
+	var cd: Color = dia_img.get_pixel(16, 16)
+	_ck(cd.a > 0.8 and cd.r > 0.9, "h5: diamond 中心白 0.85 source-over (got %s)" % str(cd))
+	print("observed h: glow=%s outer=%s" % [str(cg), str(co)])
+
+func _cdist(a: Color, b: Color) -> float:
+	var d := a - b
+	return sqrt(d.r * d.r + d.g * d.g + d.b * d.b + d.a * d.a)

@@ -155,7 +155,9 @@ func _t_d() -> void:
 					striped += 1
 	_ck(striped > 0, "d5: 条纹改色发生 (striped=%d)" % striped)
 	var tag := _find(b4, "b4_tag")
-	_ck(tag != null and str((tag as Label3D).text) == "B4", "d6: b4 标签存在")
+	_ck(tag != null and tag is Sprite3D and (tag as Sprite3D).texture != null
+		and (tag as Sprite3D).billboard == BaseMaterial3D.BILLBOARD_ENABLED,
+		"d6: b4 标签 Sprite3D+纹理+billboard（上游 canvas sprite 等价）")
 	print("observed d: meshes=", _mesh_count(b4), " striped=", striped)
 
 func _t_e() -> void:
