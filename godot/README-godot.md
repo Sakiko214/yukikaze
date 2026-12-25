@@ -1663,3 +1663,15 @@ detail_hidden——跳过外羽流+马赫环）、剔除 20km→15km（远端实
 5. 剔除：facilities.cull_visuals(..., cull_dist = LowSpecMode.cull_dist(cfg))；
    enemy_manager CULL_DIST 外界同步（W19 档位带随动）。
 6. 敌机 LOD：W19 档位计算后 + cfg.lod_bias（t2 封顶 clamp）。
+
+## CI godot job 套件并行化（.github/workflows/ci.yml godot job）
+
+- **并行**：`xargs -P 4`（ubuntu-latest = 4 核）并发跑 godot/tests/*_test.gd；每套件独立
+  日志 /tmp/<name>.log + 失败 tail + `SUITE <name> rc= duration=` 摘要行；失败写入
+  /tmp/par_failed.txt，循环后非空 → 作业 exit 1（失败语义与串行版一致）；单套件 timeout 240 保留。
+- **隔离机制（实证）**：Godot 4.8 CLI 无 --userdir 旗标（--help 实证）；Linux userdir 走
+  XDG_DATA_HOME → 每实例独立 /tmp/gud-<suite>。项目 .godot 导入缓存为只读共享（--import
+  步骤先行构建；-s 运行只读消费）——本地 N=4 三轮全绿无 stomp/无误判。
+- **墙时**：本地 29 套件串行 34s vs 并行 7-12s（≈3-4×）；CI godot job 含下载+导入约 2-3 分钟。
+- **flake**：并行 N=4 三轮 + 编码验证轮全绿——历史 scene_test 负载 flake 未在 N=4 复现，
+  无需序列化或容差调整（记录为观察结论）。

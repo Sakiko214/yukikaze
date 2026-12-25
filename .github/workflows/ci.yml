@@ -58,18 +58,25 @@ jobs:
           ./Godot_v4.8-stable_linux.x86_64 --version
       - name: 项目导入（构建 .godot 全局类缓存；缺失会使 class_name 类型解析失败）
         run: ./Godot_v4.8-stable_linux.x86_64 --headless --path godot --import
-      - name: 全部测试套件循环 (godot/tests/*_test.gd, 单套件上限 240s)
+      - name: 全部测试套件并行循环 (godot/tests/*_test.gd, N=4, 单套件上限 240s)
+        # 并行隔离：每实例独立 XDG_DATA_HOME（Linux userdir；Godot 4.8 无 --userdir 旗标，
+        # userdir 走 XDG）；项目 .godot 导入缓存为只读共享（--import 步骤先行构建，
+        # 本地 N=4 三轮实证无 stomp）。ubuntu-latest = 4 核 → N=4。
+        # 失败语义不变：任一套件非零 → 作业失败；每套件 SUITE <name> rc= duration= 摘要行。
         run: |
-          fail=0
-          for f in godot/tests/*_test.gd; do
-            t=$(basename "$f" .gd)
-            start=$(date +%s)
+          rm -f /tmp/par_failed.txt
+          ls godot/tests/*_test.gd | xargs -P 4 -I{} bash -c '
+            f="{}"; t=$(basename "$f" .gd)
+            export XDG_DATA_HOME="/tmp/gud-$t"
+            mkdir -p "$XDG_DATA_HOME"
+            s=$(date +%s)
             timeout 240 ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s "tests/$t.gd" > "/tmp/$t.log" 2>&1 && rc=0 || rc=$?
-            dur=$(( $(date +%s) - start ))
-            echo "::group::$t (rc=$rc, ${dur}s)"
-            if [ "$rc" -ne 0 ]; then tail -30 "/tmp/$t.log"; fi
-            echo "::endgroup::"
-            echo "SUITE $t rc=$rc duration=${dur}s"
-            if [ "$rc" -ne 0 ]; then fail=1; fi
-          done
-          exit "$fail"
+            d=$(( $(date +%s) - s ))
+            echo "SUITE $t rc=$rc duration=${d}s"
+            if [ "$rc" -ne 0 ]; then tail -30 "/tmp/$t.log"; echo "$t" >> /tmp/par_failed.txt; fi
+          '
+          if [ -s /tmp/par_failed.txt ]; then
+            echo "FAILED suites:"
+            cat /tmp/par_failed.txt
+            exit 1
+          fi
