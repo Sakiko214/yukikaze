@@ -911,3 +911,22 @@ DEMO=1/2/3 回归截图验证保持工作。
 **套件**：21/21 绿（含兄弟 WIP 测试本轮转绿：banshee/faf_mode/enemy_manager）；
 scene_test 7/7（T0 boot 标题 → mode_start recon → 子系统活值 + title→game 转换）；
 headless --quit exit 0；--headless --import 零告警。
+
+## W2 环境事件与救援计时（scripts/game/env_events.gd）
+
+纯逻辑移植 index.html：updateEnv 7048-7063 / ROAD_DIR 6368-6369 / rescueT 5640,5785,5895 /
+重置 5860,11493,11814 / envI 消费点 6099,6953,11181,11364 / assistLevel 5670-5681。
+
+- **update_env(state, dt)**：roadDist = |pos.x·RD.z − pos.z·RD.x|（RD 归一仅 x/z，y 保留原值）；
+  interf = 1 − smoothstep(1200, 4000, roadDist)（走廊：1200 内全干扰、4000 外无）；EMP 冷却循环
+  （emp>0 递减；否则 empCd 递减，≤0 → empCd=rand(55,95)、emp=1.0、radio『AWACS 预警机』warn +
+  sfx warn——以数据事件发出）。派生消费数据：link_jammed = interf>0.35 ∨ player.jamming（6953）、
+  lock_rate_mul = 1−0.55·interf（6099）、hud_noise = interf·55（11181）、lock_jitter =
+  interf>0.3 ? 1.2 : 0（11364）。
+- **救援计时**：arm_rescue（上游 KeyR 且 playing → rescueT=1.2；非 playing 拒臂）；
+  tick_rescue 每帧 rescueT−=dt 且发 assist 速率数据 4.0·dt（flight_control._assist_level 的
+  rate 入参；min(1,rate) 钳制在消费侧）；跨零发 rescue_end 并置 0；disarm_rescue 无事件置 0
+  （blur/换模式重置同律）。
+- **tests/env_events_test.gd**（headless，退出码 0/1）：(a) 轴上 interf=1、2600m 垂距手算 0.5、
+  4500m 0、派生数据手算、jamming 叠加 jammed；(b) EMP 冷却门控（emp 期间不重触发、cd 到期才
+  第二波、cd 重置 [55,95]）；(c) 救援臂起/计数/跨零/解除/拒臂；(d) 种子确定性 200 tick 两遍一致。
