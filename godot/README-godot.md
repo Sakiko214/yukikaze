@@ -14,12 +14,14 @@ Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本
   退全屏还原窗口尺寸/位置；全屏中 UI 经 CANVAS_ITEMS stretch 随分辨率缩放）；标题分辨率
   选择器五档 + ConfigFile 持久化（T25）；`YUKIKAZE_LOWSPEC=1` 低配开关。详见下文
   Windows-UX / WINDOWS QoL 节。
-- **测试套件**：43 个 `*_test.gd`（`ls godot/tests/*_test.gd | wc -l` = 43；+window_size_test
+- **测试套件**：47 个 `*_test.gd`（`ls godot/tests/*_test.gd | wc -l` = 47；+window_size_test
   1c752e0、+presentation_interaction_test bf6df24、+boundary_probe_test 2608541 覆盖缺口闭合、
   7dc534f 扩展变异电池、+mouse_binding_test 106be95 鼠标轴接线、+live_input_routing_test
-  2a18640 活输入路由补全）；scene_test 30 断言
-  （TL-baseline/TL-low/TL-low-em 997b506、T25 分辨率选择器 df8a4fd、T26 Windows-UX 8481b4a、
-  T27/T28 玩法接线缺口 3e6908f、T29/T30 活状态形状审计 fc0c4b6）；严格平价参考 gen_ref2/3/4
+  2a18640 活输入路由补全、+soak_test 8790178 长会话泄漏、+title_ui_test 727a12d 标题活路由、
+  +game_flow_test 2b3639e UX 流程缝、+combinatorial_probe_test 跨系统组合探针）；scene_test
+  32 断言（TL-baseline/TL-low/TL-low-em 997b506、T25 分辨率选择器 df8a4fd、T26 Windows-UX
+  8481b4a、T27/T28 玩法接线缺口 3e6908f、T29/T30 活状态形状审计 fc0c4b6、T31+ 复验断言
+  0c6b4d2）；严格平价参考 gen_ref2/3/4
   （radio/hud/weapons/enemy-AI 回放）。各历史节的 "N/N green" 为该单元当时计数。
 - **单一当前性能基线**（窗体 RTX Spark N1X；低配 = YUKIKAZE_LOWSPEC=1：content_scale 0.6 +
   terrain grid 65 + cull 15 km + lod_bias 1；vsync off 除注明）：
@@ -51,7 +53,7 @@ Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本
   `SMOKE_MODE=gameplay node tools/smoke.js`；`node tools/input-probe.js`。
 - Godot 并行套件循环（CI godot job，4c59863）：xargs -P 4 遍历 godot/tests/*_test.gd，
   每实例独立 XDG_DATA_HOME 隔离，单套件 timeout 240，`SUITE <name> rc= duration=` 摘要行，
-  任一非零 → 作业 exit 1。本地 43 套件墙时：并行 ~13-18 s vs 串行 ~34 s。
+  任一非零 → 作业 exit 1。本地 47 套件墙时：并行 ~13-31 s vs 串行 ~34 s。
 - 单套件：`godot_console.exe --headless --path godot -s tests/<name>.gd`。
 - `--headless --quit --path godot` exit 0；`--headless --import` 零告警。
 
@@ -498,7 +500,7 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
   recon/（pod_scan）、game/（combat_manager/enemy_manager/mission_flow/title_ui/integration_glue/
   faf_mode/banshee/env_events/world_texts/mouse_aim_law/anomaly_tutorial/low_spec）；main.gd 场景根
 - `scenes/` — main.tscn（run/main_scene）+ 预览场景（hud/tactical/title）
-- `tests/` — 43 个 `*_test.gd` + parity/（gen_ref2/3/4 + radio/hud/weapons/enemy_ref json）+ refs/
+- `tests/` — 47 个 `*_test.gd` + parity/（gen_ref2/3/4 + radio/hud/weapons/enemy_ref json）+ refs/
   （gen_ref.js + terrain/flight/meta json）
 - `tools/` — perf_harness.gd/.tscn（W16a 测量仪器）
 - `shaders/` — bloody_road.gdshader
@@ -1724,7 +1726,7 @@ detail_hidden——跳过外羽流+马赫环）、剔除 20km→15km（远端实
 - **隔离机制（实证）**：Godot 4.8 CLI 无 --userdir 旗标（--help 实证）；Linux userdir 走
   XDG_DATA_HOME → 每实例独立 /tmp/gud-<suite>。项目 .godot 导入缓存为只读共享（--import
   步骤先行构建；-s 运行只读消费）——本地 N=4 三轮全绿无 stomp/无误判。
-- **墙时**：[整合修正] 串行 34s / 并行 7-12s 为 29 套件时实测；当前 43 套件并行 ~13-18 s；
+- **墙时**：[整合修正] 串行 34s / 并行 7-12s 为 29 套件时实测；当前 47 套件并行 ~13-31 s；
   CI godot job 全作业（含下载+sha512+导入+并行套件）实测 21 s（run 51746829423）。
 - **flake**：并行 N=4 三轮 + 编码验证轮全绿——历史 scene_test 负载 flake 未在 N=4 复现，
   无需序列化或容差调整（记录为观察结论）。
@@ -2238,3 +2240,30 @@ combinatorial_probe_test（yuki-audit 在途组合有效性测试：我方改动
 - **测试**：tests/game_flow_test.gd 六组缝断言（含 W-按住-不释放 缝与模式切换泄漏）；
   修复前 5 FAIL，修复后 PASS；45/45 套件绿、--headless --import 零警告、--headless --quit 0。
 - **结论**：两缝修复后完整用户流程（title→mode→pause→resume→menu→restart→cross-mode）robust。
+
+## 跨系统交互/组合探针（residual-risk gap d；yuki-input，combinatorial_probe_test）
+
+历史 bug 反复藏于跨系统/活接线缝（tick_banshee 键、FAF terrain_h、HUD score、faf 双驱动、
+9 死键、[autoload]、鼠标轴）——单模块测试漏检缝。`tests/combinatorial_probe_test.gd`
+（第 47 套件）以 LIVE 形状驱动真 update 循环（main.tscn + _on_mode_start + await
+process_frame + 活状态变更），六组合全绿（38 断言 0 failures）：
+
+- **P1 战斗中进行世界回绕**：活玩家以 `_fc_st["pos"]` 驱动（combat st player 为
+  flight→combat 镜像）；越 ±24000 回绕触发（ww.wrap_count/last_dx=-48000）；全部已存在类
+  一致平移（容差 300 m 吸收一帧自身运动）；在飞子弹/导弹/锁定幸存（锁定目标同一对象
+  标记写穿证明）；无 NaN。
+- **P2 战斗中低配翻转**：cull/LOD bias 活字段翻转不腐化战斗状态——锁保持律（alive+
+  距离门，OTHER_LOCK_R=50000）与 cull 正交：15 km 环外/50 km 环内敌不被误解锁；导弹
+  不受影响；武器仍命中（锁定价门通过）。
+- **P3 多导弹 + banshee 部位损伤同时**：部位世界坐标 = bnd.pos+(ox,oy,oz)*1.5；玩家置于
+  该点正后方 60 m 使活路径子弹命中部位球（banshee_hit callable）；两系统独立推进无串扰
+  （部位 hp 递减、导弹在飞无腐化、无 NaN）。
+- **P4 战斗中暂停/恢复**：`_gtime` 为暂停门控时钟（paused 早退冻结）；暂停期时钟/导弹
+  冻结；恢复按帧 dt 推进（无漏 dt lump）、导弹无瞬移。
+- **P5 战斗中救援计时**：R 武装 mid-combat（rescue_t=1.2）→ tick_rescue 逐帧跑 → 跨零
+  rescue_end 置 0；战斗不受扰（导弹在飞、无 NaN）。
+- **P6 带状态模式转换**：fresh-instance 模式门保持（bus RECON/FAF，2a18640）+ faf_active
+  无泄漏；活局内 `glue.start_faf` 缝：faf_state 为机场生成形状（AF_Z+650、speed 0，无
+  recon pos/speed 携带）；无 NaN。
+
+**验证**：--check-only rc=0；--import 0 告警；--quit 0；全 47 套件并行绿（wall ~31 s）。
