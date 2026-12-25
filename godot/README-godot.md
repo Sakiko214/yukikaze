@@ -2136,3 +2136,23 @@ faf_state（glue start_faf + faf_enter）。probe 式别名/供给曾掩盖同�
 
 **验证**：check-only 三文件 0 错；未修演示 T29/T30 双 FAIL、修后 30/30；
 42/42 套件全绿；--quit exit 0；--import 零告警。
+
+## 活输入路由补全（W-input-routing；接 W-mouse-fix 106be95 与 [autoload] 修复）
+- **[autoload] 修复验证**：project.godot `[_autoload]`→`[autoload]`（106be95）后 InputBus 注册为
+  `/root/InputBus` 活节点；无键盘双处理——单源审计：main.gd 直连 `_unhandled_input` 键
+  （P/O/T/K/Esc/F/F11/Alt+Enter）在 bus 表中无消费者（bus 侧 inert 重复定义）；bus just 动作
+  （H/M/4/5/6/9/X/G/B/R/C/导弹/干扰/锁定/吊舱）无直连 handler；Space 机炮仅物理键（bus 无 space 动作）。
+- **死键接线**（此前 live 路径死、文档承诺）：main `_dispatch_just()` 单一来源分派——
+  H→mf hud_visible+_hud.visible；M→_muted（既有消费者，补转发表即活）；4/5/6/9→_em.set_wing_cmd；
+  X→mf yuki（active/cool 镜像上游 yukiToggle 7217-7222）；G→mf autorun（authority/state 重置）；
+  B→mf b4_ent（active 翻转 + 无线电，上游 b4Toggle 7774-7778）；R→env_events.arm_rescue（combat st
+  rescue_t）+ 逐帧 tick_rescue + 救援归队事件 + 救援期 assist 使能；C（FAF）→mf fafLook.on（+目标追踪
+  互斥退出，上游 toggleFafLook 12810-12812）。转发表补 11 个 just 动作。
+- **bus 模式门修复**：main 此前只 set_mode(RECON)——FAF 下 free_look/mouse_aim（FAF-only 门）永不生效、
+  RECON-only 门在 FAF 不关。_on_mode_start faf 分支补 set_mode(FAF)（上游 6568：FAF 禁用 V/G/B 同语义）。
+- **project.godot 审计（[autoload] 类静默忽略）**：全节核查 [autoload]/[application]/[input]/[config]；
+  `[config] icon=` 为误置（Godot 期望 `[application]` 下 `config/icon`）→ 已移动并删除空 [config] 节；
+  [input] 全部 keycodes 有效（W/S/A/D/Q/E/方向/Shift/Ctrl/数字/字母/Tab/~）；[application] 键合规。
+- **测试**：tests/live_input_routing_test.gd——live 合成键事件（parse_input_event）驱动，"按一次翻一次"
+  判别单源（双处理净不变）：H/M/4/5/6/9/X/G/B/R/3/Space/W（recon）+ C/P/Esc（faf 新实例）。
+  修复前 11 FAIL，修复后 PASS；43/43 套件绿、--headless --import 零警告、--headless --quit 0。

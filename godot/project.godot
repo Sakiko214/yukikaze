@@ -17,6 +17,7 @@ InputBus="*res://scripts/input/input_bus.gd"
 config/name="Yukikaze Godot Port"
 config/features=PackedStringArray("4.8")
 run/main_scene="res://scenes/main.tscn"
+config/icon="res://icon.svg"
 
 [input]
 
@@ -198,6 +199,3 @@ dk_summon={
 }
 
 
-[config]
-
-icon="res://icon.svg"

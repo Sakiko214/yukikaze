@@ -39,6 +39,7 @@ const JetFlameCls := preload("res://scripts/visual/jet_flame.gd")
 const BansheeModelCls := preload("res://scripts/model/banshee_model.gd")
 const AwacsModelCls := preload("res://scripts/model/awacs_model.gd")
 const B4ModelCls := preload("res://scripts/model/b4_model.gd")
+const EnvEventsCls := preload("res://scripts/game/env_events.gd")
 const PhotoObsCls := preload("res://scripts/camera/photo_obs.gd")
 const AnomalyTutorialCls := preload("res://scripts/game/anomaly_tutorial.gd")
 const TouchStickCls := preload("res://scripts/input/touch_stick.gd")
@@ -435,6 +436,10 @@ func _on_mode_start(mode: String, banshee: bool) -> void:
 	_setup_glue()
 	if mode == "faf":
 		# W5：FAF 入口——glue.start_faf + 机场视觉（airfield_model @16ae90d）
+		var bus_faf := get_node_or_null("/root/InputBus")
+		if bus_faf:
+			bus_faf.set_mode(bus_faf.Mode.FAF)   # 模式门：FAF-only 动作（free_look/mouse_aim）生效，
+			# RECON-only（pod/yuki/b4/autorun/rescue/flares_alt）关闭（上游 6568 V/G/B 禁用）
 		var fevs: Array = _glue.start_faf(_combat.st, _mf_state)
 		_af_root = AirfieldModelCls.build_airfield()
 		add_child(_af_root)
@@ -1005,11 +1010,63 @@ func _setup_combat() -> void:
 			_ddist = float(_a.substr("YUKIKAZE_DUMMY_DIST=".length()))
 	_combat.setup(Vector3(Terrain.AF_X, 10500.0, Terrain.AF_Z), Vector3(0.0, 0.0, -1.0), _ddist)
 
+## W-input-routing：bus just 动作的单一来源分派（H/4/5/6/9/X/G/B/R/C 等此前 live 死）。
+## 状态家：hud_visible/_em.wing_cmd/mf yuki/b4_ent/mf autorun/combat st rescue_t/mf fafLook。
+func _dispatch_just(just: Dictionary) -> void:
+	if just.get("hud_toggle", false):
+		_mf_state["hud_visible"] = not bool(_mf_state.get("hud_visible", true))
+		if _hud != null:
+			_hud.visible = bool(_mf_state["hud_visible"])
+	var wing_modes := {
+		"wing_cmd_follow": "follow", "wing_cmd_free": "free",
+		"wing_cmd_focus": "focus", "wing_cmd_evade": "evade",
+	}
+	for k in wing_modes.keys():
+		if just.get(k, false) and _em != null:
+			_em.set_wing_cmd(str(wing_modes[k]))
+	if just.get("yuki_toggle", false):
+		var y: Dictionary = _mf_state.get("yuki", {})
+		if bool(y.get("active", false)):
+			y["active"] = false
+			y["cool"] = 2.0          # 上游 yukiToggle 中止冷却（7217-7222）
+		elif float(y.get("cool", 0.0)) <= 0.0:
+			y["active"] = true
+			y["t"] = 0.0
+			y["dur"] = 2.2
+			y["mode"] = "stabilize" if (_glue != null and _glue.pod != null
+					and bool(_glue.pod.get("on"))) else "scan"
+	if just.get("b4_toggle", false):
+		var b: Dictionary = _mf_state.get("b4_ent", {})
+		if b.is_empty():
+			b = {"active": false}
+			_mf_state["b4_ent"] = b
+		b["active"] = not bool(b.get("active", false))
+		_push_comm("B4", "中继任务" + ("建立" if bool(b["active"]) else "解除"), "chat")
+	if just.get("autorun_toggle", false):
+		var a: Dictionary = _mf_state.get("autorun", {})
+		a["on"] = not bool(a.get("on", false))
+		a["authority"] = "YUKIKAZE" if bool(a["on"]) else "PLAYER"
+		a["state"] = "PATROL_HIGH"
+		a["state_t"] = 0.0
+		a["t"] = 0.0
+	if just.get("rescue", false) and _combat != null:
+		EnvEventsCls.arm_rescue(_combat.st)      # 上游 KeyR → rescueT=1.2（5640）
+	if just.get("free_look", false):
+		var flk: Dictionary = _mf_state.get("fafLook", {"on": false})
+		if not bool(flk.get("on", false)):
+			if _photo != null and bool(_photo.tgt_on):
+				# 上游 toggleFafLook：互斥退出目标追踪（12810-12812）
+				_photo_events(_photo.toggle_tgt(_combat.st, _photo_cam()))
+			flk["on"] = true
+		else:
+			flk["on"] = false
+
 func _setup_hud() -> void:
 	# P2d：HudPanel（class_name，自身即 CanvasLayer）——每帧 feed 活值快照
 	_hud = HudPanel.new()
 	_hud.name = "HudLayer"
 	add_child(_hud)
+	_hud.visible = bool(_mf_state.get("hud_visible", true))   # mission_flow 从 game_opts 置位
 	var p: Dictionary = _combat.st["player"]
 	p["hp"] = 100.0
 	p["hpMax"] = 100.0
@@ -1060,7 +1117,8 @@ func _step_flight(delta: float) -> void:
 		return                      # W13：暂停冻结模拟（覆盖层按钮仍活）
 	var held: Dictionary = {}
 	var just: Dictionary = {}
-	var assist := _assist
+	var assist := _assist or (
+		_combat != null and float(_combat.st.get("rescue_t", 0.0)) > 0.0)
 	if _demo == 1:
 		held = {"move_pitch_up": _demo_t < 2.0}     # 爬升 2s 后改平（截图展示姿态）
 	elif _demo == 2:
@@ -1083,10 +1141,14 @@ func _step_flight(delta: float) -> void:
 				held[a] = bus.is_held(a)
 			if bus.just("assist_toggle"):
 				_assist = not _assist
-			assist = _assist
+			assist = _assist or (_combat != null and float(_combat.st.get("rescue_t", 0.0)) > 0.0)
 			for ja in ["missile", "flares", "flares_alt", "lock_cycle",
-					"pod_toggle", "pod_zoom_in", "pod_zoom_out"]:
+					"pod_toggle", "pod_zoom_in", "pod_zoom_out",
+					"hud_toggle", "mute",
+					"wing_cmd_follow", "wing_cmd_free", "wing_cmd_focus", "wing_cmd_evade",
+					"yuki_toggle", "b4_toggle", "autorun_toggle", "rescue", "free_look"]:
 				just[ja] = bus.just(ja)
+			_dispatch_just(just)
 	if _touch != null:
 		if _touch.fire_count() > 0:
 			held["gun"] = true        # W14：多指触摸开火集合
@@ -1274,6 +1336,11 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 	if just.get("mute", false):
 		_muted = not _muted
 		_audio.set_muted(_muted)
+	# R 救援计时（上游 rescueT 5640/5785/5895：arm 后逐帧 tick，归零发事件）
+	if _combat != null:
+		var rev: Dictionary = EnvEventsCls.tick_rescue(_combat.st, delta)
+		if bool(rev.get("rescue_end", false)):
+			_push_comm("SYS", "救援结束 // 归队", "dim")
 	# HUD 快照（活值）+ feed
 	_last_hud = _hud_snapshot()
 	_hud.feed(_last_hud, _combat.radio)
