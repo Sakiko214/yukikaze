@@ -1627,3 +1627,39 @@ tier2 去除；dk 0.32× 根缩放三档同施。
 - **tests/enemy_lod_test.gd**（headless，退出码 0/1）：(a) 四机型三档三角形单调递减且 >0；
   (b) 三档 bbox 中心同构 ≤1.5 m；(c) manager 3/8/16 km → tier 0/1/2、22 km 剔除（visible=false）；
   (d) 迟滞 ±300 m 振荡不换档、±700 m 穿越换档；(e) 全档变换有限。
+
+## LOW-SPEC（低配模式配置模块 / 逻辑半）
+
+`scripts/game/low_spec.gd`（class_name LowSpecMode，纯逻辑——无 Node/viewport 访问）+
+`tests/low_spec_test.gd`（headless，退出码 0/1）。PERF-LOWSPEC（a9a593c）判定「低配模式
+值得做」后的配置计算半；**应用半 = main.gd 所有者 handoff**（见下）。
+
+### 契约
+- `config(low: bool) -> Dictionary`——6 键：content_scale_mode / content_scale_factor /
+  terrain_grid / perf_level_target / cull_dist_scale / lod_bias。
+  - **low=true**（YUKIKAZE_LOWSPEC 激活）：mode **2**（CONTENT_SCALE_MODE_VIEWPORT——
+    perf_harness a9a593c 实证枚举：0=DISABLED/1=CANVAS_ITEMS/2=VIEWPORT）、factor **0.6**、
+    terrain_grid **65**、perf_level_target **1**、cull_dist_scale **0.75**、lod_bias **1**。
+  - **low=false**（W16a/W16b 基线）：mode 0、factor 1.0、grid 129、perf 0、cull 1.0、lod 0。
+- `cull_dist(cfg) -> float`——law：cull_dist_scale × 20000（FAC_CULL_DIST/CULL_DIST 基距；
+  low → 15000，基线 → 20000）。
+- `from_env() -> Dictionary`——YUKIKAZE_LOWSPEC（1/true/0/false/缺省；大小写/空白不敏感）
+  + 可选 YUKIKAZE_LOWSPEC_SCALE 覆盖（生效时强制 mode=2——显式缩放即显式意图；钳制
+  [0.05,1.0]；无效忽略）。纯解析核 `from_env_values(low_val, scale_val)` 可测。
+
+### 推荐值依据（PERF-LOWSPEC 实证）
+游戏为 **draw-call bound**（缩放曲线平坦：0.25→1.0 仅 ±10% 噪声；425 可见实例 ≈ 425 GL
+draw call）→ 分辨率缩放（0.6）是**弱杠杆但廉价**（一行 viewport 设置）；真正的 draw-call
+削减器：terrain 网格 129→65（地形三角形 ~1/4）、喷焰 perfLevel ≥1 门控（jet_flame.gd
+detail_hidden——跳过外羽流+马赫环）、剔除 20km→15km（远端实例更早退出渲染）、LOD 粗一档
+（W19 t0→t1）。
+
+### HANDOFF（main.gd 所有者应用——本模块不触 Node）
+1. `var cfg := LowSpecMode.from_env()`（或 config(bool)）。
+2. viewport：cfg.content_scale_mode → root.content_scale_mode；factor → content_scale_factor
+   + **显式 content_scale_size = 窗口 × factor**（factor 不自动推算 css——a9a593c 实证）。
+3. terrain grid：YUKIKAZE_TERRAIN_GRID 同律注入 cfg.terrain_grid（main.gd 环境钩子已读）。
+4. 喷焰：运行时 perf_level = max(运行时, cfg.perf_level_target) 后传 jet_flame。
+5. 剔除：facilities.cull_visuals(..., cull_dist = LowSpecMode.cull_dist(cfg))；
+   enemy_manager CULL_DIST 外界同步（W19 档位带随动）。
+6. 敌机 LOD：W19 档位计算后 + cfg.lod_bias（t2 封顶 clamp）。
