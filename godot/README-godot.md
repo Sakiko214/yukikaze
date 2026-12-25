@@ -429,14 +429,15 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
 | P3-AI-1 | enemy AI state machine standalone port | **DONE** — 77/77 behavior-contract tests; main.gd 集成 pending |
 | P3-AI-2 | spawn systems/friendlies/DK/director/recon standalone ports | **DONE** — 70/70 tests; main.gd 集成 pending |
 | P3-integration | enemy/friendly manager + low-poly enemy models | **DONE** — 22/22 tests; main.gd 接线 pending（yuki-unity-probe mid-P2d） |
+| P3-banshee | 女妖视觉模型移植（X 形舰体/引擎舱/机翼） | **DONE** — 4/4 test groups green（12388 tris/11 meshes；standalone，main.gd 接线 pending） |
 | P3 | AI + modes | pending |
 | P4 | audio + facilities | pending |
 
 ## Layout
 
-- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/ai/` = P3-AI-1/P3-AI-2, `scripts/game/enemy_manager.gd` = P3-integration, `scripts/main.gd` = 场景根)
+- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/ai/` = P3-AI-1/P3-AI-2, `scripts/game/enemy_manager.gd` = P3-integration, `scripts/model/banshee_model.gd` = P3-banshee, `scripts/main.gd` = 场景根)
 - `scenes/` — `.tscn` scenes (`main.tscn` = P1b 最小可运行场景，run/main_scene)
-- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2, `weapons_test.gd` = P2b-LOGIC, `enemy_ai_test.gd` = P3-AI-1, `spawn_test.gd` = P3-AI-2, `enemy_manager_test.gd` = P3-integration)
+- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2, `weapons_test.gd` = P2b-LOGIC, `enemy_ai_test.gd` = P3-AI-1, `spawn_test.gd` = P3-AI-2, `enemy_manager_test.gd` = P3-integration, `banshee_model_test.gd` = P3-banshee)
 - `tests/refs/` — 版本化地面真值（gen_ref.js + terrain/flight/meta JSON）
 - `.godot/` — engine cache, git-ignored
 ## P2b-U1 — RadioBus port (DONE, 6/6 headless tests green)
@@ -999,3 +1000,41 @@ camClearOther/restoreCam 10083-10089、updateCamera 优先级 10253-10255。接�
   （实测 48 网格/2372 三角形）；(b) radome 独立网格在脊背顶 2.23 之上（radar y=3.17）；
   (c) 全部 Node3D origin+basis 有限；(d) b4 网格 >0、变换有限、条纹改色 10 面、标签存在；
   (e) radarSpin 为 radar main 子组、rotation.y 可旋转、复位一致、速率常数 0.5。
+
+## P3-banshee — 女妖视觉模型移植（scripts/model/banshee_model.gd）
+
+- **banshee_model.gd**（createBansheeVisual index.html 4676-5441 当前锚点；BAN_PARTS 6313-6335；
+  buildBansheeObj 5429-5439 语义）：铁灰 X 形舰体母舰 Node3D 块面桶构建。上游结构 1:1：
+  材质桶 structBuckets/lightBuckets → mergeBuckets 按材质合并 + clampPositions（NaN 归零 +
+  ENVELOPE {±90, −15..35, ±65} 钳制）+ 逐面法线（build_bucket_mesh，无 flatShading——r128 教训）。
+  矩阵栈 withMatrix/withBend + add()（bend 先于矩阵；det<0 镜像逐三角交换 b/c）；
+  loftGeometry 固定计数放样（截面面积符号修正 + 首尾封盖 + fixWinding 有符号体积<0 全翻转）；
+  box/cyl/lightBox（八面体）/octPoly/rectPoly/wingPoly/rootPoly/offsetPoly/nacelle 环面
+  （three TorusGeometry 约定：u 主环 XY、v 管截面、孔沿 Z）。
+  8 构建段：1 中央舰体（9 站放样+侧板+甲板）、2 上层甲板/舰岛（bz=−2）/双前 boom（9 站×2 侧
+  +offsetPoly+甲板缘）/过渡、3 机库壁（±1 i<6 箱+桁架+斜撑）/横梁 z[0..40]/气缸组
+  （metal r0.42 长 32 ±(7.6+i·1.4)；starboard/port 侧挂 bank）、4 下甲板（midSpec 6 站）/
+  龙骨（keelSpec 6 站+metal 脊）/吊舱 ×6×2 侧/侧撑+腹机械（2 大 cyl + 4 悬垂传感器/侧 +
+  5 中央斜撑 + 舰尾箱）、5 引擎组（hullDark 环面舱 ±7.4 + 4 主引擎 x[−9.4,−5.4,5.4,9.4]
+  y−1 z47 + 环面环 torus(2.05,0.3,6,12)@z49.1 + 2 侧引擎 ±11.2 y−5 z40.5 + torus(1.5,0.24,6,10)
+  @z42.3 + 整流罩）、6 X 形臂 ×4（placeArm：上对 −35°/y8.5/xScale1.06/chord0.85/fingers1.0，
+  下对 10°/y−5.5/xScale1.18/zOff36/bend−70/chord1.05/fingers0.85，镜像；臂=loft 2  rect+
+  指节 claw_finger）+ 侧刃 ×2（镜像）、7 细节件（LCG 种子 1234567——JS float64 语义复现：
+  s·1103515245+12345 mod 2^31 fmod 路径；18 迭代箱体+圆柱）+ 航行灯（cool/warm lightBox）、
+  8 合并 + 钳制。BANSHEE_VIS_SCALE=154.39 根缩放。
+- **buildBansheeObj 语义**：外层 Node3D "BansheeObj"（rotation order YXZ=4，update/sync 设
+  位置/欧拉角）+ 内层 "inner"（rotation.y=π 机头 +Z 敌机 lookAt 约定 + scale 154.39——上游
+  inner=visual.clone() 携带缩放）+ 共享网格资源克隆（网格/材质不重复构建）。
+- **debug 标记**（with_markers=true）：BAN_PARTS 36 命中球（8 引擎 r250 + 6 要害 + 22 翼停点）
+  每部位一个 SphereMesh 标记节点（UNSHADED alpha 0.12），挂外层未缩放组，位置=原始部位偏移。
+  **差异记录**：[0,−1200] 要害部位上游 index.html 6317 oy=500，已提交 banshee.gd（184b69b）
+  oy=300——标记对齐仓库内 gameplay 权威（测试契约），差异已上报。
+- **实测清点**（headless）：11 材质网格/12 节点/12388 三角形；段三角 hull 2616、deck 4608、
+  nacelles 1440、wings 3096、tail 80、greebles 548；模型 bbox (168.4, 31.9, 118.4) ⊂ ENVELOPE
+  (180×50×130)，世界 bbox (25997, 4917, 18284)；nan_verts=0、clamped_verts=0。
+- **tests/banshee_model_test.gd**（headless，退出码 0/1）：(a) 6 段三角数>0 + 网格/节点/总三角>0 +
+  材质三角和==总三角；(b) 模型 bbox ⊂ ENVELOPE（钳制契约）+ bbox_world==bbox_model×154.39 +
+  世界尺寸 ≤ ENVELOPE 跨度×缩放；(c) 全变换/网格顶点有限 + 根缩放==VIS_SCALE；
+  (d) build_banshee_obj(true) → 36 标记，内层基向量==Ry(π)（orthonormalized 提取，basis 含缩放），
+  标记位置/半径与 banshee.gd build_parts() 贪心最近匹配 <0.05/<1e-3（本构建 real_t 单精度：
+  Vector3 分量 f32 量化 ~1e-4 绝对误差，严格 1e-6 键相等不可行——4.8 工具链怪癖节已录）。
