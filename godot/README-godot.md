@@ -1675,3 +1675,37 @@ detail_hidden——跳过外羽流+马赫环）、剔除 20km→15km（远端实
 - **墙时**：本地 29 套件串行 34s vs 并行 7-12s（≈3-4×）；CI godot job 含下载+导入约 2-3 分钟。
 - **flake**：并行 N=4 三轮 + 编码验证轮全绿——历史 scene_test 负载 flake 未在 N=4 复现，
   无需序列化或容差调整（记录为观察结论）。
+
+## MOBILE — Android 导出预设（W23 follow-up：触摸真机验证就绪）
+
+**预设**：export_presets.cfg `preset.2 "Android"`——package `net.sakiko.yukikaze`
+（上游 Sakiko214 命名空间；app name Yukikaze；version 1.0.0/1）；min_sdk 24 /
+target_sdk 34（W23 规程下限）；landscape + immersive（游戏横向）；architectures
+arm64-v8a（本机 ARM64 主目标）+ armeabi-v7a + x86_64；非 gradle 默认构建
+（use_gradle_build=false，android_release.apk 模板签名）；无自定义权限（默认集）；
+export_path build/android/yukikaze-android.apk。
+
+**工具链现状（2026-12-25 实测）**：
+| 项 | 状态 |
+|---|---|
+| Godot 4.8 Android export templates | **已装**：%APPDATA%/Godot/export_templates/4.8.stable/{android_debug.apk, android_release.apk, android_source.zip}（C:/pinoeer/tools/godot/Godot_v4.8-stable_export_templates.tpz 同源） |
+| JDK（java/keytool） | **缺**：无 JAVA_HOME、PATH 无 java/keytool；winget Temurin17 与 Microsoft.OpenJDK.17 均 exit 1618（Windows Installer 忙/挂起态，msiexec 未驻留）——本机 MSI 通道暂不可用，需修复 Installer 服务或改 zip JDK |
+| Android SDK（platform-tools/build-tools） | **缺**：无 ANDROID_HOME、%LOCALAPPDATA%\Android\Sdk 不存在、无 adb/sdkmanager |
+| debug keystore | 未生成（Godot 首次签名导出经 keytool 自建——需 JDK 先到位；cfg keystore/* 留空即走默认） |
+
+**导出尝试（实证错误）**：`godot_console --headless --path godot --export-debug Android <apk>` →
+「Java SDK 设置无效。」「找不到 Android SDK 包 'platform-tools'。」→ 缺口即 JDK +
+Android SDK（platform-tools/build-tools）两项；模板齐备。
+
+**补齐步骤**：① JDK 17（winget EclipseAdoptium.Temurin.17.JDK，或 zip 解包设
+JAVA_HOME/PATH）；② Android SDK cmdline-tools → `sdkmanager "platform-tools"
+"build-tools;34.0.0" "platforms;android-34"` + `sdkmanager --licenses`；设 ANDROID_HOME。
+③ 重跑导出命令即得 APK。
+
+**导出命令**：
+`C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot-dir> --export-debug Android build/android/yukikaze-android.apk`
+（release：`--export-release Android`）。
+
+**真机安装/运行**：USB 调试开启后 `adb install -r yukikaze-android.apk`；或
+APK 直传（文件分享/Google Play 私有测试轨）。运行后按 W23 手势规程验证：左半屏
+拖=虚拟摇杆、右半屏点按=开火、双指=连发保持、摇杆+开火并行、屏心点按不动姿态。
