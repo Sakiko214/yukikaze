@@ -850,3 +850,28 @@ killEnemy banshee 分支 8546-8549、announce 横幅 11517-11518。
 
 ### 运行
 `C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/banshee_test.gd`（exit 0 iff 全过）。
+
+## WORLD-WRAP（48 km 周期世界回绕）
+
+`scripts/world/world_wrap.gd`（class_name WorldWrap，纯逻辑 RefCounted）+ `tests/world_wrap_test.gd`（全绿）。
+上游锚点（index.html）：wrapState 10034、shiftWorld 10035-10066、wrapWorld 10068-10075（边界 ±T_L/2=±24000）、
+T_L=48000 651、AF_X/AF_Z 711、fafRespawn 12084-12100、killMarks 寿命 8980、假回波移除 6064-6068。
+
+### 随移类清单（shift_world 统一平移，事件 world_shifted 携带逐类计数 + 重定位机场坐标）
+玩家+相机、enemies（含 type='dk' 的 Dancing Knight，光束为视觉节点随 obj 事件）、friendlies、
+pBullets/eBullets、missiles（+trail 点）、flares、parts、texts（世界文本）、anomalies、
+bansheeRef/bgBanshee/awacsEnt/b4Ent/roadAnchor、机场位置（重定位追踪器）、samSites、clouds/seaClouds、
+banPool（x/z+扫掠 prev）、facilities/facBullets、ciwsEnts、fakeEchoes、killMarks。
+**Unit-B3 审计修补注记**：texts 未定义-x 守卫（屏幕文本 addTextP 无 x，守卫防 NaN）与
+"fafRespawn 使用重定位机场坐标（非裸 AF_X/AF_Z）"契约按审计图实现于本移植；
+ciwsEnts/fakeEchoes/killMarks 随移亦按审计图增补——当前 index.html shiftWorld 尚未含后四者
+（上游后续单位补），移植以审计图为准并在测试中锁定契约。
+
+### 契约
+- 边界：player.x/z 越 ±24000 → dx/dz = ∓48000 → 全类同帧平移（相对距离连续，HUD 距离调试 wrapState 记录）。
+- 重生契约：faf_respawn 落 (airport.x, airport.z+650, max(airport.y+150, terrain+140))，airport 为随移追踪器。
+- 过期清理 prune_expired：假回波 t>life/!alive 移除；killMarks t>2 移除（镜像上游移除规则）。
+- 回绕后周期距离不变量：任意实体与玩家的 wrap 周期距离 ≤ 24000+margin（测试 (f) 锁定）。
+
+### 运行
+`C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/world_wrap_test.gd`（exit 0 iff 全过）。
