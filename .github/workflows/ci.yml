@@ -56,13 +56,15 @@ jobs:
           unzip -q Godot_v4.8-stable_linux.x86_64.zip
           chmod +x Godot_v4.8-stable_linux.x86_64
           ./Godot_v4.8-stable_linux.x86_64 --version
-      - name: 全部测试套件循环 (godot/tests/*_test.gd)
+      - name: 项目导入（构建 .godot 全局类缓存；缺失会使 class_name 类型解析失败）
+        run: ./Godot_v4.8-stable_linux.x86_64 --headless --path godot --import
+      - name: 全部测试套件循环 (godot/tests/*_test.gd, 单套件上限 240s)
         run: |
           fail=0
           for f in godot/tests/*_test.gd; do
             t=$(basename "$f" .gd)
             start=$(date +%s)
-            ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s "tests/$t.gd" > "/tmp/$t.log" 2>&1 && rc=0 || rc=$?
+            timeout 240 ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s "tests/$t.gd" > "/tmp/$t.log" 2>&1 && rc=0 || rc=$?
             dur=$(( $(date +%s) - start ))
             echo "::group::$t (rc=$rc, ${dur}s)"
             if [ "$rc" -ne 0 ]; then tail -30 "/tmp/$t.log"; fi
