@@ -2157,3 +2157,19 @@ faf_state（glue start_faf + faf_enter）。probe 式别名/供给曾掩盖同�
 - **测试**：tests/live_input_routing_test.gd——live 合成键事件（parse_input_event）驱动，"按一次翻一次"
   判别单源（双处理净不变）：H/M/4/5/6/9/X/G/B/R/3/Space/W（recon）+ C/P/Esc（faf 新实例）。
   修复前 11 FAIL，修复后 PASS；43/43 套件绿、--headless --import 零警告、--headless --quit 0。
+
+## 标题 UI 活路由（W-title-routing；接 W-input-routing 2a18640）
+- **逐元素核查**：模式按钮（雪风侦察/FAF/女妖观测）**live 有效**（pressed → mode_start →
+  _on_mode_start，banshee = mode "recon"+true 变体，上游 setMode('recon', true) 同语义）；
+  **难度下拉/HUD 显隐/反转 Y 此前 live 死**：main._on_title_opts 只应用分辨率，game_opts 恒默认值
+  （mission_flow 62），weapons st["diff_mul"] 无写者，_setup_audio 硬覆 0.8 主音量。
+- **修复**：_on_mode_start 在 start_game 后将 TitleUICls.opts_load() 的
+  sens/vol/diff/hud/invert_y 注入 game_opts + hud_visible；_setup_combat 后喂
+  _combat.st["diff_mul"] = MissionFlow.diff_mul（上游 diffMul 8710 敌伤系数）；_setup_audio 改读
+  game_opts.vol；_on_title_opts 标题期 live 应用音量/HUD 显隐。持久化链（title_ui opts_save →
+  user://yukikaze_opts.cfg）原本即活，未动。
+- **测试**：tests/title_ui_test.gd——live 信号路径（OptionButton.item_selected.emit——Godot 4.8 的
+  selected setter 不发 item_selected；CheckButton.button_pressed setter 自然发 toggled；Button.pressed.emit）：
+  (1) 三模式按钮启动正确模式 (2) 困难 → 持久化 + game_opts.diff + diff_mul=1.35 (3) HUD 关 →
+  入游戏 _hud.visible=false (4) 反转 Y → game_opts.invert_y=true（mouse_aim_law 消费键）。
+  修复前 4 FAIL，修复后 PASS；44/44 套件绿、--headless --import 零警告、--headless --quit 0。

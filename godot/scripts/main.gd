@@ -426,10 +426,19 @@ func _on_mode_start(mode: String, banshee: bool) -> void:
 		return
 	_mf_state = MissionFlow.make_state()
 	MissionFlow.start_game(_mf_state, mode, banshee)
+	# W-title-routing：标题选项注入 game_opts（sens/vol/diff/hud/invert_y）——
+	# 此前 _on_title_opts 只应用分辨率，其余键 live 死（game_opts 恒默认值）。
+	var topts: Dictionary = TitleUICls.opts_load()
+	var gopt: Dictionary = _mf_state.get("game_opts", {})
+	for ok in ["sens", "vol", "diff", "hud", "invert_y"]:
+		gopt[ok] = topts.get(ok, gopt.get(ok))
+	_mf_state["game_opts"] = gopt
+	_mf_state["hud_visible"] = bool(gopt.get("hud", true))
 	_consume_mf_events()
 	_build_world()
 	_setup_flight()
 	_setup_combat()
+	_combat.st["diff_mul"] = MissionFlow.diff_mul(_mf_state)   # 敌伤系数（上游 diffMul 8710）
 	_setup_hud()
 	_setup_audio()
 	_setup_overlay()
@@ -577,6 +586,11 @@ func _apply_title_resolution(i: int) -> void:
 
 func _on_title_opts(o: Dictionary) -> void:
 	_apply_title_resolution(int(o.get("res", 0)))
+	# W-title-routing：标题期 live 应用（音量/ HUD 显隐；diff/sens/invert 经 opts_load 入 game_opts）
+	if _audio != null:
+		_audio.set_master_vol(float(o.get("vol", 0.6)), 0.2)
+	if _hud != null:
+		_hud.visible = bool(o.get("hud", true))
 
 ## Windows QoL：F11 / Alt+Enter 全屏切换（记住窗口尺寸/位置以便还原）。
 func _toggle_fullscreen() -> void:
@@ -888,6 +902,7 @@ func _on_scan_confirm(gt: Dictionary) -> void:
 		var rd: Dictionary = intel.get("radio", {})
 		if not rd.is_empty():
 			_push_comm(str(rd.get("callsign", "WSO")), str(rd.get("text", "")), str(rd.get("kind", "chat")))
+	_mf_state["score"] = int(_mf_state.get("score", 0)) + int(intel.get("score_add", 0))
 	print("[demo4] SCAN CONFIRM ", str(intel.get("label", "")), " score+", int(intel.get("score_add", 0)))
 	if _shot_path != "":
 		_capture_shot()
@@ -1086,7 +1101,8 @@ func _setup_audio() -> void:
 	_audio = AudioBusMod.new()
 	_audio.name = "AudioBus"
 	add_child(_audio)
-	_audio.set_master_vol(0.8, 0.0)
+	_audio.set_master_vol(
+		float(_mf_state.get("game_opts", {}).get("vol", 0.8)), 0.0)   # 标题主音量 live
 	_audio.start_engine()
 
 ## 上游 updatePlayer 护盾缓回：min(shieldMax, shield + 2.2·dt·diffMul)；diff normal=1.0。
