@@ -77,16 +77,17 @@
       <button id="btnWide" type="button">横屏 WIDE</button>
     </div>
     <div class="keys">
-      <b>通用</b>　Shift 加力 · Ctrl 减速板 · Space / 左键 机炮 · 右键 / 1 导弹 · Tab 锁定 · 2/X 干扰弹 · ~ 召唤/脱离 跃动骑士 · 4 跟随 / 5 自由 / 6 集火 / 9 规避（僚机指令）<br>
-      <b>镜头</b>　H 隐/显 HUD · P 拍照环绕（K 截图下载）· O 观察锁定目标/特殊JAM/女妖 · Esc 暂停<br>
-      <b>侦察</b>　3 吊舱（俯仰/平移/变焦）· 4/5 雪风辅助 · 6 B4 中继 · G 全权控制（自主巡航/规避热诱/索敌导弹/机炮）· N 辅助回正 · R 快速改平 · M 无线电静音<br>
-      <b>FAF</b>　点击画面锁定鼠标 · 移动鼠标引导机头 · 右键开镜 · C 自由观察 · Shift 加力
+      <b>通用</b>　Shift 加力 · Ctrl 减速板 · Space / 左键 机炮 · 1 导弹 · Tab 锁定循环 · 2 干扰弹 · ~ 召唤/脱离 跃动骑士 · 4 跟随 / 5 自由 / 6 集火 / 9 规避（僚机指令）<br>
+      <b>镜头</b>　H 隐/显 HUD · P 拍照环绕（K 截图下载）· O 观察锁定目标/特殊JAM/女妖 · T 追踪视角 · Esc 暂停<br>
+      <b>侦察</b>　3/V 吊舱（俯仰/平移/变焦）· J 导弹 · C 干扰弹 · X 雪风 · G 全权控制（自主巡航/规避热诱/索敌导弹/机炮）· B B4 中继 · N 辅助回正 · R 快速改平 · M 全局静音（含无线电）<br>
+      <b>FAF</b>　点击画面锁定鼠标 · 移动鼠标引导机头 · 右键开镜 · C 自由观察 · T 追踪视角 · F 鼠标控制开关 · Shift 加力
     </div>
     <div style="margin-top:10px; font-size:12px; color:#7fa8a0; line-height:1.9">
       <label>鼠标灵敏度 <input id="optSens" type="range" min="0.5" max="2.5" step="0.1" value="1" style="width:110px; vertical-align:middle"> <span id="optSensV">1.0</span></label>
       　<label>主音量 <input id="optVol" type="range" min="0" max="1" step="0.05" value="0.6" style="width:100px; vertical-align:middle"> <span id="optVolV">0.60</span></label>
       　<label>难度 <select id="optDiff" style="background:#0c1f1a; color:#bfe0d8; border:1px solid #2a5a4c"><option value="easy">简单</option><option value="normal" selected>普通</option><option value="hard">困难</option></select></label>
       　<label><input id="optHud" type="checkbox" checked> HUD 显示</label>
+      　<label><input id="optInv" type="checkbox"> 鼠标反转 Y</label>
     </div>
     <p class="fine" id="startBest"></p>
   </div>
@@ -130,7 +131,7 @@ var AUDIT = { l: {}, raf: {} };
  * 纯 Canvas 2D 绘制 + WebAudio 极简音效:
  *   · 不访问 DOM、不读写游戏状态、零外部依赖、不加载外部音频
  *   · 外部每帧调用 update(dt) 推进队列、draw(ctx, W, H) 绘制,自身不持有 rAF
- *   · CommonJS:const createRadio = require('./radio_system.js');
+ *   · 已内联进 index.html；经 window/globalThis.createRadio 导出（原 radio_system.js）
  * ========================================================================== */
 'use strict';
 /* ---------- 配置常量 ------------------------------------------------------- */
@@ -279,14 +280,20 @@ function createRadio() {
   function beep(kind) {
     if (radio.muted) return;                      // 静音直接返回
     try {
-      const Ctor = typeof AudioContext !== 'undefined' ? AudioContext
-        : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null);
-      if (!Ctor) return;                          // 无音频环境
-      if (!audioCtx) audioCtx = new Ctor();       // 第一次 beep 时创建
-      const ac = audioCtx;
+      /* 优先共享主引擎音频上下文与主增益（游戏音量/静音对无线电生效）；
+         主引擎未初始化时退回私有上下文 */
+      const shared = (typeof globalThis !== 'undefined') ? globalThis.__yukikazeAudio : null;
+      let ac = (shared && shared.ctx) ? shared.ctx : null;
+      if (!ac){
+        const Ctor = typeof AudioContext !== 'undefined' ? AudioContext
+          : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null);
+        if (!Ctor) return;                          // 无音频环境
+        ac = audioCtx = new Ctor();                 // 第一次 beep 时创建
+      }
       if (ac.state === 'suspended' && ac.resume) {
         try { ac.resume(); } catch (e) { /* 忽略 */ }
       }
+      const dest = (shared && shared.master) ? shared.master : ac.destination;
       const t0 = ac.currentTime;
       const tone = (freq, at, dur, type) => {
         const osc = ac.createOscillator();
@@ -297,7 +304,7 @@ function createRadio() {
         gain.gain.linearRampToValueAtTime(0.05, at + 0.008); // 音量 0.05
         gain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
         osc.connect(gain);
-        gain.connect(ac.destination);
+        gain.connect(dest);
         osc.start(at);
         osc.stop(at + dur + 0.03);
       };
@@ -383,9 +390,6 @@ function createRadio() {
   return radio;
 }
 
-if (typeof module !== 'undefined' && typeof module.exports !== 'undefined') module.exports = createRadio;
-
-
 if (typeof globalThis !== 'undefined') globalThis.createRadio = createRadio;
 else if (typeof window !== 'undefined') window.createRadio = createRadio;
 if (typeof module !== 'undefined' && typeof module.exports !== 'undefined') module.exports = createRadio;
@@ -414,29 +418,6 @@ function geoFromPos(p){
   var g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 3));
   return g;
-}
-function mirrorPos(p){
-  var out = new Array(p.length), i;
-  for (i = 0; i < p.length; i += 3){ out[i] = -p[i]; out[i+1] = p[i+1]; out[i+2] = p[i+2]; }
-  return out;
-}
-function rotYPos(p, a){
-  var c = Math.cos(a), s = Math.sin(a), out = new Array(p.length), i, x, z;
-  for (i = 0; i < p.length; i += 3){ x = p[i]; z = p[i+2]; out[i] = x * c + z * s; out[i+1] = p[i+1]; out[i+2] = -x * s + z * c; }
-  return out;
-}
-function transPos(p, dx, dy, dz){
-  var out = new Array(p.length), i;
-  for (i = 0; i < p.length; i += 3){ out[i] = p[i] + dx; out[i+1] = p[i+1] + dy; out[i+2] = p[i+2] + dz; }
-  return out;
-}
-function hexRing(cx, cy, cz, r, a0){
-  var pts = [], k;
-  for (k = 0; k < 6; k++){
-    var a = (a0 || 0) + k / 6 * TAU;
-    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, cz]);
-  }
-  return pts;
 }
 /* 六边形截面放样：stations [{z,w,top,bot}] → 首尾自动封盖 */
 function loftSolid(st, opt){
@@ -479,15 +460,6 @@ function warpedBox(c){
   quad(out, c.tLEt, c.tTEt, c.tTEb, c.tLEb);      // 翼尖
   return out;
 }
-function ringSegs(arr, cx, cy, cz, rx, ry, n){
-  var k;
-  for (k = 0; k < n; k++){
-    var a1 = k / n * TAU, a2 = (k + 1) / n * TAU;
-    arr.push(cx + Math.cos(a1) * rx, cy + Math.sin(a1) * ry, cz,
-             cx + Math.cos(a2) * rx, cy + Math.sin(a2) * ry, cz);
-  }
-}
-function seg(arr, a, b){ arr.push(a[0], a[1], a[2], b[0], b[1], b[2]); }
 function segDist2(ax, ay, az, bx, by, bz, px, py, pz){
   var abx = bx - ax, aby = by - ay, abz = bz - az;
   var apx = px - ax, apy = py - ay, apz = pz - az;
@@ -1005,7 +977,7 @@ function facMats(faction){
     var pal = FAC_PALETTE[faction], m = {};
     for (var k in pal) m[k] = FAC_BASIC[k]
       ? new THREE.MeshBasicMaterial({ color: pal[k], side: THREE.DoubleSide })
-      : new THREE.MeshLambertMaterial({ color: pal[k], flatShading: true, side: THREE.DoubleSide });
+      : new THREE.MeshLambertMaterial({ color: pal[k], side: THREE.DoubleSide });
     FAC_MATS[faction] = m;
   }
   return FAC_MATS[faction];
@@ -1508,8 +1480,8 @@ function createGroundFacility(kind, faction, x, z){
     if (o.isMesh && o.userData.matKey && mats[o.userData.matKey]) o.material = mats[o.userData.matKey];   // 换色：只换材质引用
   });
   var bc = facilityBaseColor(x, z);                    // 底座颜色 = 所在地形颜色（每设施一次性材质，无每帧 new）
-  var mBaseTop = new THREE.MeshLambertMaterial({ color: bc, flatShading: true, side: THREE.DoubleSide });
-  var mBaseSide = new THREE.MeshLambertMaterial({ color: bc.clone().multiplyScalar(0.75), flatShading: true, side: THREE.DoubleSide });
+  var mBaseTop = new THREE.MeshLambertMaterial({ color: bc, side: THREE.DoubleSide });
+  var mBaseSide = new THREE.MeshLambertMaterial({ color: bc.clone().multiplyScalar(0.75), side: THREE.DoubleSide });
   g.traverse(function(o){
     if (!o.isMesh) return;
     if (o.userData.matKey === 'baseTop') o.material = mBaseTop;
@@ -1591,14 +1563,14 @@ var fafAirfield = null, afRadar = null;
 function createFafAirfield(){
   var root = new THREE.Group();
   root.name = 'fafAirfield';
-  /* 材质：Lambert flatShading + 灯点/玻璃 Basic；无纯黑/透明线框/BackSide 黑壳 */
+  /* 材质：Lambert（块面感由非索引几何+逐面法线实现）+ 灯点/玻璃 Basic；无纯黑/透明线框/BackSide 黑壳 */
   var M = {};
   var lamCols = { asphalt: 0x2f3740, asphaltLight: 0x3c4652, concrete: 0x535d68, concreteLight: 0x6c7783,
     white: 0xd8e0e6, yellow: 0xd6a243, hangarA: 0x4b5564, hangarB: 0x56526b, hangarC: 0x4c5c56,
     roof: 0x3a434e, doorDark: 0x222932, towerBase: 0x4f5966, towerShaft: 0x606c7b, towerLight: 0x7d8998,
     glass: 0x1b384a, metal: 0x707b87 };
   var basCols = { glassGlow: 0x3c86a3, cyan: 0x67d8cc, amber: 0xd89a43, red: 0xd94b55 };
-  for (var mk in lamCols) M[mk] = new THREE.MeshLambertMaterial({ color: lamCols[mk], flatShading: true, side: THREE.DoubleSide });
+  for (var mk in lamCols) M[mk] = new THREE.MeshLambertMaterial({ color: lamCols[mk], side: THREE.DoubleSide });
   for (mk in basCols) M[mk] = new THREE.MeshBasicMaterial({ color: basCols[mk], side: THREE.DoubleSide });
   ['white', 'yellow', 'cyan', 'amber', 'red'].forEach(function(k2){   // 地面标线/灯点：深度偏置，防高空 Z-fighting
     M[k2].polygonOffset = true; M[k2].polygonOffsetFactor = -1; M[k2].polygonOffsetUnits = -2;
@@ -1999,140 +1971,8 @@ function updateFacBullets(dt){                          // 设施防空弹（对
   if (facBullets.length > FAC_BULLET_MAX) facBullets.splice(0, facBullets.length - FAC_BULLET_MAX);
 }
 
-/* ---------------- 玩家机：FFR-31MR/D SUPER SYLPH（紫色涂装，机头 -Z） ----------------
-   移植自 super_sylph_preview：紫/藏青上表面 + 浅紫机腹 + 白翼尖 + 青绿背纹
-   + 黑雷达罩 + 长纵列座舱盖 + 小鸭翼 + 梯形进气道 + 并排双发锯齿喷口
-   + 双外倾垂尾 + 中央尾脊 + 腹鳍 + 翼尖挂架导弹 + 机腹纺锤侦察吊舱 */
 var P_SCALE = 6;                                     // 模型 → 世界 ×6（与敌机同尺度）
 
-/* ---- 几何工具（非索引 + 面法线 = 块面明暗） ---- */
-function finishGeo(geo){
-  if (geo.index) geo = geo.toNonIndexed();
-  geo.computeVertexNormals();
-  return geo;
-}
-function slabGeo(pts, depth){
-  var s = new THREE.Shape();
-  for (var i = 0; i < pts.length; i++){
-    if (i === 0) s.moveTo(pts[i][0], pts[i][1]); else s.lineTo(pts[i][0], pts[i][1]);
-  }
-  return new THREE.ExtrudeGeometry(s, { depth: depth, bevelEnabled: false, curveSegments: 1 });
-}
-function slabYZ(pts, depth){
-  var g = slabGeo(pts, depth);
-  g.rotateY(-Math.PI / 2);
-  g.translate(depth / 2, 0, 0);
-  return finishGeo(g);
-}
-function slabXZ(pts, depth){
-  var g = slabGeo(pts, depth);
-  g.rotateX(Math.PI / 2);
-  g.translate(0, depth / 2, 0);
-  return finishGeo(g);
-}
-function mirrorX(pts){
-  return pts.map(function (p){ return [-p[0], p[1]]; });
-}
-function sec8(z, hw, topY, chineY, botY, round){
-  var tx = hw * (round || 0.55), bx = hw * 0.5;
-  return { z: z, pts: [
-    [0, topY],
-    [ tx, topY + (chineY - topY) * 0.5],
-    [ hw, chineY],
-    [ bx, chineY + (botY - chineY) * 0.55],
-    [0, botY],
-    [-bx, chineY + (botY - chineY) * 0.55],
-    [-hw, chineY],
-    [-tx, topY + (chineY - topY) * 0.5]
-  ] };
-}
-function upperSec(z, hw, topY, chineY, round){
-  var tx = hw * (round || 0.55);
-  return { z: z, pts: [[0, topY], [tx, topY + (chineY - topY) * 0.5], [hw, chineY], [-hw, chineY], [-tx, topY + (chineY - topY) * 0.5]] };
-}
-function lowerSec(z, hw, chineY, botY){
-  var bx = hw * 0.5;
-  return { z: z, pts: [[hw, chineY], [bx, chineY + (botY - chineY) * 0.55], [0, botY], [-bx, chineY + (botY - chineY) * 0.55], [-hw, chineY]] };
-}
-/* 放样：机头 -Z → 机尾 +Z（玩家约定，与 playerForward=-Z 一致） */
-function loftNZ(sections){
-  var pos = [], i, j, j2, A, B;
-  function v(p, z){ return [p[0], p[1], z]; }
-  function tri(a, b, c){ pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); }
-  for (i = 0; i < sections.length - 1; i++){
-    A = sections[i]; B = sections[i + 1];
-    for (j = 0; j < A.pts.length; j++){
-      j2 = (j + 1) % A.pts.length;
-      var a0 = v(A.pts[j], A.z), a1 = v(A.pts[j2], A.z);
-      var b0 = v(B.pts[j], B.z), b1 = v(B.pts[j2], B.z);
-      tri(a1, a0, b1);
-      tri(b1, a0, b0);
-    }
-  }
-  var F = sections[0], T = sections[sections.length - 1];
-  function centroid(sec){
-    var x = 0, y = 0;
-    for (var k = 0; k < sec.pts.length; k++){ x += sec.pts[k][0]; y += sec.pts[k][1]; }
-    return [x / sec.pts.length, y / sec.pts.length, sec.z];
-  }
-  var fc = centroid(F), tc = centroid(T);
-  for (j = 0; j < F.pts.length; j++){
-    j2 = (j + 1) % F.pts.length;
-    tri(fc, v(F.pts[j], F.z), v(F.pts[j2], F.z));
-    tri(tc, v(T.pts[j2], T.z), v(T.pts[j], T.z));
-  }
-  var g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return finishGeo(g);
-}
-/* 放样：机头 +Z → 机尾 -Z（FAF 友军约定，与 lookAt +Z 一致） */
-function loftPZ(sections){
-  var pos = [], i, j, j2, A, B;
-  function v(p, z){ return [p[0], p[1], z]; }
-  function tri(a, b, c){ pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); }
-  for (i = 0; i < sections.length - 1; i++){
-    A = sections[i]; B = sections[i + 1];
-    for (j = 0; j < A.pts.length; j++){
-      j2 = (j + 1) % A.pts.length;
-      var a0 = v(A.pts[j], A.z), a1 = v(A.pts[j2], A.z);
-      var b0 = v(B.pts[j], B.z), b1 = v(B.pts[j2], B.z);
-      tri(a0, a1, b1);
-      tri(a0, b1, b0);
-    }
-  }
-  var F = sections[0], T = sections[sections.length - 1];
-  function centroid(sec){
-    var x = 0, y = 0;
-    for (var k = 0; k < sec.pts.length; k++){ x += sec.pts[k][0]; y += sec.pts[k][1]; }
-    return [x / sec.pts.length, y / sec.pts.length, sec.z];
-  }
-  var fc = centroid(F), tc = centroid(T);
-  for (j = 0; j < F.pts.length; j++){
-    j2 = (j + 1) % F.pts.length;
-    tri(fc, v(F.pts[j2], F.z), v(F.pts[j], F.z));
-    tri(tc, v(T.pts[j], T.z), v(T.pts[j2], T.z));
-  }
-  var g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return finishGeo(g);
-}
-function halfEgg(profile, stretchZ){
-  var pts = [];
-  for (var i = 0; i < profile.length; i++) pts.push(new THREE.Vector2(profile[i][0], profile[i][1]));
-  var g = new THREE.LatheGeometry(pts, 10);
-  g.scale(1, 1, stretchZ);
-  return finishGeo(g);
-}
-function crystalG(sx, sy, sz){
-  var g = new THREE.OctahedronGeometry(1, 0);
-  g.scale(sx, sy, sz);
-  return finishGeo(g);
-}
-function addEdgesTo(mesh, thresh, mat){
-  var el = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, thresh || 28), mat || MATS.panelLine);
-  el.name = 'model_edge_lines';                            // 机体描边（非翼尖尾迹）
-  mesh.add(el);
-}
 /* 组级尺寸边界：Box3 超界或含 NaN → 整组按比例缩回（NaN 顶点先归零） */
 function normalizeGroup(grp, maxX, maxY, maxZ){
   maxX = maxX || 5; maxY = maxY || 2.2; maxZ = maxZ || 6;
@@ -2157,270 +1997,6 @@ function normalizeGroup(grp, maxX, maxY, maxZ){
   );
   if (s < 1 || bad) grp.scale.setScalar(s);
   return grp;
-}
-
-/* ---- 玩家机 SUPER SYLPH（紫） ---- */
-function createSylph(){
-  var g = new THREE.Group();
-  var upper = MATS.sylphUp, belly = MATS.sylphLo, whiteM = MATS.sylphWhite;
-  var pod = MATS.sylphPod, darkM = MATS.sylphDark, intake = MATS.sylphInt;
-  var teal = MATS.sylphTeal, nacelle = MATS.sylphNac, nozzle = MATS.sylphNoz;
-  var canopy = MATS.sylphCan;
-
-  /* 机身：上/下两半放样，以棱线分色 */
-  var F = [
-    [-4.0, 0.11, 0.15,  0.00, -0.08],
-    [-3.2, 0.20, 0.25, -0.01, -0.14],
-    [-2.4, 0.23, 0.32, -0.02, -0.17],
-    [-1.7, 0.33, 0.38, -0.03, -0.24],
-    [-0.4, 0.62, 0.44, -0.05, -0.33],
-    [ 0.8, 0.78, 0.45, -0.07, -0.38],
-    [ 2.0, 0.82, 0.44, -0.07, -0.39],
-    [ 3.2, 0.76, 0.39, -0.06, -0.35],
-    [ 4.3, 0.62, 0.31, -0.04, -0.28]
-  ];
-  var up = [], lo = [];
-  for (var i = 0; i < F.length; i++){
-    up.push(upperSec(F[i][0], F[i][1], F[i][2], F[i][3], 0.55));
-    lo.push(lowerSec(F[i][0], F[i][1], F[i][3], F[i][4]));
-  }
-  var fusU = new THREE.Mesh(loftNZ(up), upper);
-  g.add(fusU);
-  addEdgesTo(fusU, 30, MATS.panelLine);
-  g.add(new THREE.Mesh(loftNZ(lo), belly));
-
-  /* 黑色细长导航锥 + 空速管 */
-  var nose = [
-    sec8(-5.40, 0.011, 0.045,  0.00, -0.022),
-    sec8(-4.85, 0.065, 0.11,   0.00, -0.060),
-    sec8(-3.95, 0.115, 0.165,  0.00, -0.095)
-  ];
-  g.add(new THREE.Mesh(loftNZ(nose), darkM));
-  var pitot = new THREE.Mesh(finishGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.10, 6)), darkM);
-  pitot.geometry.rotateX(Math.PI / 2);
-  pitot.position.set(0, 0.015, -5.45);
-  g.add(pitot);
-
-  /* 长纵列双座气泡座舱盖 */
-  var cp = new THREE.Mesh(halfEgg([[0.20, 0.06], [0.19, 0.13], [0.17, 0.19], [0.14, 0.25], [0.09, 0.28], [0.0, 0.30]], 3.8), canopy);
-  cp.position.set(0, 0.17, -2.35);
-  g.add(cp);
-
-  /* 青绿背纹 */
-  var st = [[-0.9, 0.417], [0.3, 0.446], [1.4, 0.445], [2.6, 0.415], [2.9, 0.403]];
-  var sts = [];
-  for (i = 0; i < st.length; i++){
-    var ty = st[i][1];
-    sts.push({ z: st[i][0], pts: [[-0.055, ty + 0.02], [0.055, ty + 0.02], [0.055, ty - 0.03], [-0.055, ty - 0.03]] });
-  }
-  g.add(new THREE.Mesh(loftNZ(sts), teal));
-
-  /* 小后掠三角鸭翼 */
-  var canP = [[0.26, -1.15], [1.25, -0.52], [1.25, -0.34], [0.26, -0.67]];
-  var cr = new THREE.Mesh(slabXZ(canP, 0.06), upper);
-  cr.position.y = 0.17; g.add(cr);
-  var cl = new THREE.Mesh(slabXZ(mirrorX(canP), 0.06), upper);
-  cl.position.y = 0.17; g.add(cl);
-
-  /* 两侧直角梯形截面进气道 */
-  var inSec1 = { z: -1.15, pts: [[0.36, -0.05], [0.60, -0.05], [0.60, -0.26], [0.22, -0.26]] };
-  var inSec2 = { z:  4.20, pts: [[0.54, -0.06], [0.88, -0.06], [0.88, -0.28], [0.36, -0.28]] };
-  g.add(new THREE.Mesh(loftNZ([inSec1, inSec2]), intake));
-  g.add(new THREE.Mesh(loftNZ([
-    { z: inSec1.z, pts: mirrorX(inSec1.pts).reverse() },
-    { z: inSec2.z, pts: mirrorX(inSec2.pts).reverse() }
-  ]), intake));
-  var inGeo = new THREE.CircleGeometry(0.09, 10);
-  inGeo.rotateY(Math.PI);
-  for (var s = -1; s <= 1; s += 2){
-    var inlet = new THREE.Mesh(inGeo, darkM);
-    inlet.position.set(s * 0.445, -0.155, -1.151);
-    g.add(inlet);
-  }
-
-  /* 后掠主翼 + 翼尖挂架小导弹 */
-  var wWing = [[0.62, -0.15], [3.85, 2.70], [3.85, 3.38], [0.62, 3.10]];
-  var pyP  = [[3.62, 2.80], [3.82, 2.80], [3.82, 3.30], [3.62, 3.30]];
-  var misGeo = finishGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.85, 6));
-  misGeo.rotateX(Math.PI / 2);
-  var coneGeo = finishGeo(new THREE.CylinderGeometry(0.0, 0.045, 0.18, 6));
-  coneGeo.rotateX(-Math.PI / 2);
-  for (s = -1; s <= 1; s += 2){
-    var m1 = new THREE.Mesh(slabXZ(s > 0 ? wWing : mirrorX(wWing), 0.09), upper);
-    m1.position.y = -0.02; g.add(m1);
-    var pyl = new THREE.Mesh(slabXZ(s > 0 ? pyP : mirrorX(pyP), 0.05), whiteM);
-    pyl.position.y = -0.09; g.add(pyl);
-    var mis = new THREE.Mesh(misGeo, whiteM);
-    mis.position.set(s * 3.72, -0.16, 3.10); g.add(mis);
-    var tc = new THREE.Mesh(coneGeo, whiteM);
-    tc.position.set(s * 3.72, -0.16, 2.59); g.add(tc);
-  }
-
-  /* 并排双发 + 锯齿喷口 */
-  var nacGeo = finishGeo(new THREE.CylinderGeometry(0.30, 0.33, 1.5, 10));
-  nacGeo.rotateX(Math.PI / 2);
-  var nozGeo = finishGeo(new THREE.CylinderGeometry(0.27, 0.31, 0.26, 10, 1, true));
-  nozGeo.rotateX(Math.PI / 2);
-  var sawPos = [];
-  for (var k = 0; k < 8; k++){
-    var a0 = k / 8 * TAU, a1 = (k + 1) / 8 * TAU, am = (a0 + a1) / 2;
-    var x0 = Math.cos(a0) * 0.31, y0 = Math.sin(a0) * 0.31;
-    var x1 = Math.cos(a1) * 0.31, y1 = Math.sin(a1) * 0.31;
-    var xm = Math.cos(am) * 0.31, ym = Math.sin(am) * 0.31;
-    sawPos.push(x1, y1, 4.38, x0, y0, 4.38, xm, ym, 4.50);
-  }
-  var sawGeo = new THREE.BufferGeometry();
-  sawGeo.setAttribute('position', new THREE.Float32BufferAttribute(sawPos, 3));
-  finishGeo(sawGeo);
-  for (s = -1; s <= 1; s += 2){
-    var nac = new THREE.Mesh(nacGeo, nacelle);
-    nac.position.set(s * 0.52, -0.06, 3.55); g.add(nac);
-    var noz = new THREE.Mesh(nozGeo, nozzle);
-    noz.position.set(s * 0.52, -0.06, 4.25); g.add(noz);
-    var saw = new THREE.Mesh(sawGeo, nozzle);
-    saw.position.set(s * 0.52, -0.06, 0); g.add(saw);
-  }
-
-  /* 双外倾尾翼 + 中央尾脊 + 小腹鳍 */
-  var finP = [[2.20, 0], [3.15, 0.90], [3.90, 0.90], [4.35, 0]];
-  var fr = new THREE.Mesh(slabYZ(finP, 0.08), upper);
-  fr.position.set(0.80, 0.10, 0); fr.rotation.z = -0.48; g.add(fr);
-  var fl = new THREE.Mesh(slabYZ(finP, 0.08), upper);
-  fl.position.set(-0.80, 0.10, 0); fl.rotation.z = 0.48; g.add(fl);
-  var spP = [[2.80, 0], [3.45, 0.42], [3.95, 0.42], [4.15, 0]];
-  var sp = new THREE.Mesh(slabYZ(spP, 0.06), upper);
-  sp.position.set(0, 0.32, 0); g.add(sp);
-  var vP = [[3.00, 0], [3.60, -0.42], [4.05, -0.42], [4.20, 0]];
-  var v1 = new THREE.Mesh(slabYZ(vP, 0.05), upper);
-  v1.position.set(0.55, -0.36, 0); v1.rotation.z = 0.32; g.add(v1);
-  var v2 = new THREE.Mesh(slabYZ(vP, 0.05), upper);
-  v2.position.set(-0.55, -0.36, 0); v2.rotation.z = -0.32; g.add(v2);
-
-  /* 翼根前缘白色圆盘传感器 */
-  var sGeo = new THREE.SphereGeometry(0.09, 8, 6);
-  sGeo.scale(0.7, 0.5, 1.5);
-  for (s = -1; s <= 1; s += 2){
-    var sn = new THREE.Mesh(sGeo, whiteM);
-    sn.position.set(s * 0.40, 0.17, 0.55);
-    g.add(sn);
-  }
-
-  /* 机腹中央纺锤侦察吊舱 */
-  var podProf = [[0.0, 0.0], [0.15, 0.25], [0.24, 0.60], [0.28, 1.05], [0.26, 1.50], [0.20, 1.90], [0.10, 2.20], [0.0, 2.35]];
-  var podGeo = new THREE.LatheGeometry(podProf.map(function (p){ return new THREE.Vector2(p[0], p[1]); }), 10);
-  podGeo.rotateX(Math.PI / 2);
-  var podMesh = new THREE.Mesh(finishGeo(podGeo), pod);
-  podMesh.position.set(0, -0.50, -1.2);
-  g.add(podMesh);
-  return g;
-}
-
-/* ---- FAF 友军 A：雪风型（冷灰蓝，机头 +Z） ---- */
-function createYukikaze(){
-  var g = new THREE.Group();
-  var body = MATS.fafBody, wing = MATS.fafWing, finM = MATS.fafFin;
-  var canopy = MATS.fafCan, nozzle = MATS.fafNoz, dark = MATS.fafDark;
-  var secs = [
-    sec8( 7.3, 0.02, 0.18,  0.05, -0.05),
-    sec8( 5.8, 0.42, 0.42,  0.02, -0.28),
-    sec8( 3.8, 0.85, 0.62,  0.00, -0.42),
-    sec8( 1.2, 1.30, 0.78, -0.05, -0.52),
-    sec8(-1.6, 1.62, 0.85, -0.10, -0.58),
-    sec8(-4.4, 1.45, 0.78, -0.12, -0.55),
-    sec8(-6.4, 1.25, 0.66, -0.08, -0.46),
-    sec8(-7.4, 0.95, 0.55, -0.02, -0.38)
-  ];
-  var fus = new THREE.Mesh(loftPZ(secs), body);
-  g.add(fus);
-  addEdgesTo(fus, 26, MATS.panelLine);
-  var can = new THREE.Mesh(halfEgg([[0.54, 0.26], [0.50, 0.42], [0.42, 0.54], [0.32, 0.68], [0.18, 0.80], [0.0, 0.84]], 2.2), canopy);
-  can.position.set(0, 0, 3.3);
-  g.add(can);
-  var pitot = new THREE.Mesh(finishGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 6)), dark);
-  pitot.geometry.rotateX(Math.PI / 2);
-  pitot.position.set(0, 0.18, 7.7);
-  g.add(pitot);
-  var wingPts = [[0.55, 2.9], [5.3, -3.0], [5.3, -4.6], [2.6, -4.9], [0.55, -3.6]];
-  var wr = new THREE.Mesh(slabXZ(wingPts, 0.13), wing);
-  wr.position.y = -0.06; wr.rotation.z = 0.035;
-  g.add(wr); addEdgesTo(wr, 22, MATS.panelLine);
-  var wl = new THREE.Mesh(slabXZ(mirrorX(wingPts), 0.13), wing);
-  wl.position.y = -0.06; wl.rotation.z = -0.035;
-  g.add(wl); addEdgesTo(wl, 22, MATS.panelLine);
-  var finPts = [[0, 0], [-1.8, 1.55], [-2.55, 1.55], [-2.65, 0]];
-  var fr = new THREE.Mesh(slabYZ(finPts, 0.10), finM);
-  fr.position.set(1.15, 0.25, -3.5); fr.rotation.z = -0.42;
-  g.add(fr);
-  var fl = new THREE.Mesh(slabYZ(finPts, 0.10), finM);
-  fl.position.set(-1.15, 0.25, -3.5); fl.rotation.z = 0.42;
-  g.add(fl);
-  var vp = [[0, 0], [-0.8, -0.62], [-1.4, -0.62], [-1.5, 0]];
-  var v1 = new THREE.Mesh(slabYZ(vp, 0.07), finM);
-  v1.position.set(0.78, -0.42, -4.6); v1.rotation.z = 0.35;
-  g.add(v1);
-  var v2 = new THREE.Mesh(slabYZ(vp, 0.07), finM);
-  v2.position.set(-0.78, -0.42, -4.6); v2.rotation.z = -0.35;
-  g.add(v2);
-  var nzGeo = finishGeo(new THREE.CylinderGeometry(0.36, 0.46, 1.4, 10, 1, true));
-  nzGeo.rotateX(Math.PI / 2);
-  var glowGeo = new THREE.CircleGeometry(0.34, 10);
-  glowGeo.rotateY(Math.PI);
-  for (var s = -1; s <= 1; s += 2){
-    var nz = new THREE.Mesh(nzGeo, nozzle);
-    nz.position.set(s * 0.58, 0.02, -7.2);
-    g.add(nz);
-    var gl = new THREE.Mesh(glowGeo, MATS.fafGlow);
-    gl.position.set(s * 0.58, 0.02, -7.75);
-    g.add(gl);
-  }
-  return g;
-}
-
-/* ---- FAF 友军 B：常规布局翼伴（冷灰蓝+暗军绿，机头 +Z） ---- */
-function createFafBlue(){
-  var g = new THREE.Group();
-  var body = MATS.fafBody, wing = MATS.fafWing2, tail = MATS.fafTail;
-  var canopy = MATS.fafCan, nozzle = MATS.fafNoz;
-  var secs = [
-    sec8( 7.0, 0.03, 0.15,  0.02, -0.06, 0.75),
-    sec8( 5.4, 0.35, 0.42,  0.00, -0.30, 0.75),
-    sec8( 3.4, 0.72, 0.62, -0.02, -0.44, 0.75),
-    sec8( 0.8, 1.00, 0.76, -0.06, -0.54, 0.75),
-    sec8(-2.0, 1.08, 0.80, -0.08, -0.56, 0.75),
-    sec8(-4.8, 0.92, 0.70, -0.08, -0.50, 0.75),
-    sec8(-6.9, 0.58, 0.55, -0.04, -0.40, 0.75)
-  ];
-  g.add(new THREE.Mesh(loftPZ(secs), body));
-  var can = new THREE.Mesh(halfEgg([[0.50, 0.28], [0.46, 0.44], [0.38, 0.56], [0.28, 0.70], [0.15, 0.80], [0.0, 0.84]], 2.3), canopy);
-  can.position.set(0, 0, 3.0);
-  g.add(can);
-  var wp = [[0.4, 1.6], [4.6, -2.7], [4.6, -3.9], [0.4, -2.6]];
-  var wr = new THREE.Mesh(slabXZ(wp, 0.11), wing);
-  wr.position.y = -0.05; wr.rotation.z = 0.05;
-  g.add(wr);
-  var wl = new THREE.Mesh(slabXZ(mirrorX(wp), 0.11), wing);
-  wl.position.y = -0.05; wl.rotation.z = -0.05;
-  g.add(wl);
-  var tp = [[0.35, -5.0], [2.4, -6.3], [2.4, -6.9], [0.35, -6.1]];
-  var tr = new THREE.Mesh(slabXZ(tp, 0.08), tail);
-  g.add(tr);
-  var tl = new THREE.Mesh(slabXZ(mirrorX(tp), 0.08), tail);
-  g.add(tl);
-  var fp = [[0, 0], [-1.5, 1.6], [-2.2, 1.6], [-2.3, 0]];
-  var f1 = new THREE.Mesh(slabYZ(fp, 0.09), tail);
-  f1.position.set(0, 0.5, -4.6);
-  g.add(f1);
-  var nzGeo = finishGeo(new THREE.CylinderGeometry(0.40, 0.46, 1.2, 10, 1, true));
-  nzGeo.rotateX(Math.PI / 2);
-  var nz = new THREE.Mesh(nzGeo, nozzle);
-  nz.position.set(0, 0.0, -7.3);
-  g.add(nz);
-  var glowGeo = new THREE.CircleGeometry(0.36, 10);
-  glowGeo.rotateY(Math.PI);
-  var gl = new THREE.Mesh(glowGeo, MATS.fafGlow2);
-  gl.position.set(0, 0.0, -7.85);
-  g.add(gl);
-  return g;
 }
 
 /* ---------------- 参考机模：OVA 版 Super Sylph（来自 plane_preview.html） ----------------
@@ -2454,9 +2030,8 @@ function M(hex, side) {
   const key = hex + '|' + s;
   if (!MAT_CACHE.has(key)) {
     const m = new THREE.MeshLambertMaterial({ color: hex, side: s });
-    /* r128 的 Lambert 没有 flatShading 字段；这里保留该意图，
-       真正的平面着色由 finish() 的 toNonIndexed + computeVertexNormals 烘焙。 */
-    m.flatShading = true;
+    /* r128 的 Lambert 不支持 flatShading 属性（构造参数会告警并被丢弃）；
+       平面着色由 finish() 的 toNonIndexed + computeVertexNormals 烘焙。 */
     MAT_CACHE.set(key, m);
   }
   return MAT_CACHE.get(key);
@@ -3126,7 +2701,6 @@ function M(hex, side) {
   const key = hex + '|' + s;
   if (!MAT_CACHE.has(key)) {
     const m = new THREE.MeshLambertMaterial({ color: hex, side: s });
-    m.flatShading = true;
     MAT_CACHE.set(key, m);
   }
   return MAT_CACHE.get(key);
@@ -4041,7 +3615,7 @@ function createSpecialJam(){
   const mats = Object.fromEntries(Object.entries(palette).map(([name, color]) => {
     const col = new THREE.Color(color);
     if (basicNames.has(name)) return [name, new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide })];
-    const mat = new THREE.MeshLambertMaterial({ color: col, flatShading: true, side: THREE.DoubleSide });
+    const mat = new THREE.MeshLambertMaterial({ color: col, side: THREE.DoubleSide });
     if (name.startsWith('iron') || name.startsWith('radar')) mat.emissive = new THREE.Color(color).multiplyScalar(0.14);
     return [name, mat];
   }));
@@ -4449,362 +4023,6 @@ function createSpecialJam(){
   return model;
 }
 
-/* ---------------- 备用机模（preview13-variant2.html 移植）：NORMAL SYLP advanced ----------------
-   机头 -Z（与 FAF/雪风一致）；窄身（narrow 3/5）、压低一体座舱罩、三角上反鸭翼、
-   后掠切角主翼+水平尾翼+外倾垂尾、双发切角翼根短舱与内收尾口、中线双窗吊舱、背脊导轨。
-   当前未启用（FAF 统一使用 createNormalSylph），保留备用。 */
-function createSylphAdvanced(){
-  const V = (x,y,z) => new THREE.Vector3(x,y,z);
-  const {clamp,lerp} = THREE.MathUtils;
-  const narrow = 3/5, canopyHeight = 2/3;
-  const inwardX = x => x*narrow;
-  const model = new THREE.Group();
-  model.name = 'sylph_advanced';
-  const palette = {
-    deck:0x858b96,ridge:0x9ca1aa,flank:0x6a717d,slate:0x545d69,
-    belly:0x747d88,chin:0x868e99,edge:0xa2a8b0,nose:0x4a515c,
-    glass:0x283944,glassSide:0x3b505e,glassLight:0x617784,frame:0x424b56,
-    rail:0x5e6773,railTop:0x9ba2ab,seam:0x59616e,panel:0x9097a2,
-    lip:0x68717d,cavity:0x343d48,depth:0x272e39,metal:0x555c67,
-    warmMetal:0x655b57,accent:0x9e5c55,
-    podShell:0xa9b5bc,podCap:0x8f9da7,podRing:0x616d7b,
-    podGlass:0x314f64,podBlue:0x4d99ba,podGlint:0x9bc2d1
-  };
-  const material = Object.fromEntries(Object.entries(palette).map(([id,hex]) => [
-    id, new THREE.MeshLambertMaterial({ color:new THREE.Color(hex).convertSRGBToLinear() })
-  ]));
-  const next = (i,n) => (i+1)%n;
-  const mean = list => list.reduce((a,b)=>a.add(b),V(0,0,0)).multiplyScalar(1/list.length);
-
-  function part(name) {
-    const buckets = new Map();
-    function tri(a,b,c,color,out) {
-      const n = b.clone().sub(a).cross(c.clone().sub(a));
-      if (n.lengthSq()<1e-14) return;
-      if (out && n.dot(out)<0) [b,c]=[c,b];
-      if (!buckets.has(color)) buckets.set(color,[]);
-      const data = buckets.get(color);
-      for (const p of [a,b,c]) data.push(p.x,p.y,p.z);
-    }
-    function face(list,color,out) {
-      for (let i=1;i<list.length-1;i++) tri(list[0],list[i],list[i+1],color,out);
-    }
-    function finish() {
-      const group = new THREE.Group();
-      group.name = name;
-      model.add(group);
-      for (const [color,data] of buckets) {
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position',new THREE.Float32BufferAttribute(data,3));
-        geometry.computeVertexNormals();
-        const mesh = new THREE.Mesh(geometry,material[color]);
-        mesh.name = `${name} / ${color}`;
-        group.add(mesh);
-      }
-      return group;
-    }
-    return {tri,face,finish};
-  }
-
-  function solid(name,a,b,colors,cap,plan=false) {
-    const p = part(name), center = mean(a.concat(b));
-    let sign = 1;
-    if (plan) {
-      const contour = a.map(v=>new THREE.Vector2(v.x,v.z));
-      sign = THREE.ShapeUtils.isClockWise(contour) ? -1 : 1;
-      for (const [i,j,k] of THREE.ShapeUtils.triangulateShape(contour,[])) {
-        p.tri(a[i],a[j],a[k],colors[0],cap);
-        p.tri(b[i],b[j],b[k],colors[1],cap.clone().negate());
-      }
-    } else {
-      p.face(a,colors[0],cap);
-      p.face(b,colors[1],cap.clone().negate());
-    }
-    for (let i=0;i<a.length;i++) {
-      const j = next(i,a.length), edge = a[j].clone().sub(a[i]);
-      const q = [a[i],a[j],b[j],b[i]];
-      p.face(q,colors[2],plan?V(sign*edge.z,0,-sign*edge.x):mean(q).sub(center));
-    }
-    return p.finish();
-  }
-
-  function strip(p,a,b,shade,reverse=false) {
-    for (let i=0;i<a.length;i++) {
-      const j = next(i,a.length), q = [a[i],a[j],b[j],b[i]];
-      p.face(reverse?q.reverse():q,shade(i));
-    }
-  }
-  function loft(name,rings,shade,front,rear) {
-    const p = part(name);
-    for (let k=0;k<rings.length-1;k++) strip(p,rings[k],rings[k+1],i=>shade(k,i));
-    if (front) p.face(rings[0],front,V(0,0,-1));
-    if (rear) p.face(rings[rings.length-1],rear,V(0,0,1));
-    return p.finish();
-  }
-  function ellipseRing(n,x,y,z,w,u,d=u) {
-    return Array.from({length:n},(_,i)=>{
-      const a = i*2*Math.PI/n, s = Math.sin(a);
-      return V(x+w*Math.cos(a),y+s*(s>=0?u:d),z);
-    });
-  }
-
-  const body = [
-    [-8.12,.014,.020,.014,.015],[-7.78,.205,.070,.120,.105],
-    [-7.20,.345,.117,.210,.186],[-6.55,.488,.173,.289,.262],
-    [-5.80,.628,.210,.366,.375],[-5.00,.793,.230,.422,.460],
-    [-4.22,.905,.240,.472,.500],[-3.37,.980,.242,.478,.520],
-    [-2.48,1.035,.212,.461,.525],[-1.56,1.198,.168,.459,.530],
-    [-.72,1.421,.140,.449,.530],[.38,1.591,.122,.449,.520],
-    [1.58,1.654,.115,.448,.505],[2.88,1.664,.110,.401,.480],
-    [4.18,1.610,.096,.340,.440],[5.47,1.405,.083,.273,.370],
-    [6.52,1.078,.066,.210,.290],[7.23,.751,.055,.141,.195],
-    [7.64,.455,.052,.093,.135],[7.88,.312,.050,.061,.092]
-  ];
-  const section = [
-    [1,.06],[.77,.46],[.43,.83],[0,1],[-.43,.83],[-.77,.46],[-1,.06],
-    [-.95,-.45],[-.78,-1],[0,-1],[.78,-1],[.95,-.45]
-  ];
-  const bodyRings = body.map(([z,w,y,u,d])=>
-    section.map(([a,b])=>V(inwardX(a*w),y+b*(b>=0?u:d),z)));
-  loft('收窄中央机身',bodyRings,(k,i)=>{
-    if (k<2) return i<6?'nose':'slate';
-    return ['flank','deck','ridge','ridge','deck','flank',
-      'slate','belly','belly','chin','belly','slate'][i];
-  },'nose','slate');
-
-  function bodyLine(z,index) {
-    let k = 0;
-    while (k<body.length-2 && z>body[k+1][0]) k++;
-    const a = bodyRings[k][index], b = bodyRings[k+1][index];
-    return a.clone().lerp(b,clamp((z-a.z)/(b.z-a.z),0,1));
-  }
-  function canopy(name,spec) {
-    const rings = spec.map(([z,w,seat,rise])=>
-      ellipseRing(16,0,bodyLine(z,3).y+seat*canopyHeight,z,
-        inwardX(w),rise*canopyHeight,.205));
-    return loft(name,rings,(k,i)=>{
-      if (k===0 || k===rings.length-2 || i===0 || i===7 || i>=8) return 'frame';
-      if (i===3 && k>=2 && k<=4) return 'glassLight';
-      return i===1 || i===6?'glassSide':'glass';
-    },'frame','frame');
-  }
-  canopy('压低的一体式座舱罩',[
-    [-6.21,.043,-.045,.040],[-5.96,.177,-.068,.177],
-    [-5.54,.310,-.090,.354],[-5.05,.388,-.110,.477],
-    [-4.49,.405,-.118,.513],[-3.98,.375,-.110,.426],
-    [-3.49,.295,-.096,.282],[-3.07,.184,-.071,.133],
-    [-2.78,.042,-.048,.045]
-  ]);
-
-  function wing(name,layout,yAt,s,top,lower,edge='flank') {
-    const a = layout.map(([x,z])=>V(s*x,yAt(x,z),z));
-    const b = layout.map(([x,z,t])=>V(s*x,yAt(x,z)-t,z));
-    return solid(name,a,b,[top,lower,edge],V(0,1,0),true);
-  }
-  function fin(name,layout,s,colors) {
-    const a = layout.map(([x,y,z,t])=>V(s*(x-t),y,z));
-    const b = layout.map(([x,y,z,t])=>V(s*(x+t),y,z));
-    return solid(name,a,b,colors,V(-s,0,0));
-  }
-
-  const wingY = (x,z)=>.395-.041*(x-1.25)+.009*(z-2);
-  const mainWing = [
-    [.82,  -0.95, .260],[1.55,  0.35, .245],[3.05,  2.35, .160],
-    [4.32,  2.98, .095],[4.12,  3.52, .082],[3.15,  3.78, .122],
-    [2.15,  4.15, .160],[1.12,  4.55, .240],[.78,   4.30, .255]
-  ];
-  const tailY = (x,z)=>.215 - .014*(x-1.25) + .004*(z-6.0);
-  const tailPlane = [
-    [1.24, 5.15, .130],[2.62, 6.20, .050],[2.45, 6.58, .054],[1.26, 6.90, .120]
-  ];
-  const canardY = (x,z)=>.385 + .105*(x-.65) + .015*(z+2.1);
-  const canard = [
-    [.34, -2.68, .120],[1.72, -2.02, .048],[1.60, -1.66, .054],[.36, -1.68, .110]
-  ];
-
-  const ductSection = [
-    [1,.35],[.65,1],[-.56,1],[-1,.41],
-    [-.93,-.43],[-.61,-1],[.52,-1],[.97,-.48]
-  ];
-  const inletSpec = [1.60,-1.06,-.170,.602,.390,.173,.155];
-  function ductRing(side,[x,z,y,w,h,rake=0,sweep=0]) {
-    return ductSection.map(([u,v])=>
-      V(inwardX(side*x+w*u),y+h*v,z-rake*v+side*sweep*u));
-  }
-  function inletAndNacelle(side) {
-    const spec = [
-      inletSpec,[1.75,-.50,-.185,.706,.480,.099,.084],
-      [1.91,.35,-.222,.748,.553,.043,.040],[1.91,1.57,-.227,.774,.576],
-      [1.92,2.96,-.208,.760,.543],[1.94,4.13,-.193,.727,.486],
-      [1.95,5.42,-.170,.677,.405],[1.95,6.47,-.142,.616,.338],
-      [1.95,7.26,-.125,.521,.282]
-    ];
-    const outer = spec.map(row=>ductRing(side,row));
-    loft('收窄切角翼根短舱',outer,(k,i)=>
-      i===1?'deck':i>=4 && i<=6?'slate':'flank',null,null);
-    const front = [
-      outer[0],ductRing(side,[1.60,-1.015,-.170,.499,.309,.154,.128]),
-      ductRing(side,[1.72,-.576,-.185,.447,.275,.068,.049]),
-      ductRing(side,[1.81,.034,-.200,.379,.220])
-    ];
-    const p = part('进气口唇边与暗凹面');
-    for (let k=0;k<front.length-1;k++) {
-      strip(p,front[k],front[k+1],()=>['lip','cavity','depth'][k],true);
-    }
-    p.face(front[front.length-1],'depth',V(0,0,-1));
-    p.finish();
-    const back = [
-      outer[outer.length-1],ductRing(side,[1.95,7.55,-.126,.492,.248]),
-      ductRing(side,[1.95,7.61,-.126,.385,.173]),
-      ductRing(side,[1.95,7.29,-.126,.340,.147])
-    ];
-    loft('折面尾端与内收尾口',back,(k,i)=>
-      k===0?(i===1?'slate':'metal'):k===1?'lip':'warmMetal',null,'depth');
-  }
-
-  function skinPatch(name,s,shape,yAt,color) {
-    const p = part(name);
-    p.face(shape.map(([x,z])=>V(s*x,yAt(x,z)+.007,z)),color,V(0,1,0));
-    p.finish();
-  }
-  function seam(name,s,path,width,yAt,color) {
-    const p = part(name), rows = [];
-    for (let i=0;i<path.length;i++) {
-      const [x,z] = path[i];
-      const a = path[Math.max(0,i-1)], b = path[Math.min(path.length-1,i+1)];
-      const dx=b[0]-a[0], dz=b[1]-a[1], d=Math.hypot(dx,dz)||1;
-      const u=-dz*width/(2*d), v=dx*width/(2*d);
-      rows.push([
-        V(s*(x+u),yAt(x+u,z+v)+.008,z+v),
-        V(s*(x-u),yAt(x-u,z-v)+.008,z-v)
-      ]);
-    }
-    for (let i=1;i<rows.length;i++) {
-      p.face([rows[i-1][0],rows[i-1][1],rows[i][1],rows[i][0]],color,V(0,1,0));
-    }
-    p.finish();
-  }
-  function dorsalRail(side) {
-    const data = [
-      [-.95,.015,.017],[.25,.058,.067],[1.55,.074,.093],
-      [3.10,.078,.097],[4.45,.071,.074],[5.46,.065,.055],[6.41,.019,.018]
-    ];
-    const rings = data.map(([z,oldW,h])=>{
-      const a = bodyLine(z,3), b = bodyLine(z,side>0?2:4);
-      const c = a.clone().lerp(b,.87), w = inwardX(oldW);
-      return [
-        V(c.x+w,c.y-.062,z),V(c.x+w*.63,c.y+h,z),
-        V(c.x-w*.63,c.y+h+.010,z),V(c.x-w,c.y-.062,z)
-      ];
-    });
-    loft('机背纵向浅导轨',rings,(k,i)=>i===1?'railTop':'rail','rail','rail');
-  }
-
-  for (const s of [-1,1]) {
-    inletAndNacelle(s);
-    dorsalRail(s);
-
-    wing('后掠切角主翼',mainWing,wingY,s,'deck','belly');
-    wing('后掠水平尾翼',tailPlane,tailY,s,'flank','slate');
-    wing('三角上反鸭翼',canard,canardY,s,'deck','flank');
-
-    const tailShift = 1.57*(1-narrow);
-    fin('梯形外倾垂尾',[
-      [1.43,.287,3.23,.164],[1.96,2.63,4.43,.084],
-      [2.05,2.70,4.80,.070],[2.19,2.50,5.20,.081],[1.71,.259,6.58,.117]
-    ].map(([x,y,z,t])=>[x-tailShift,y,z,t]),s,['flank','deck','slate']);
-
-    fin('翼根外侧短腹鳍',[
-      [1.51,-.394,.28,.084],[1.77,-1.120,1.43,.034],
-      [1.87,-1.013,1.85,.039],[1.83,-.426,2.41,.069]
-    ].map(([x,y,z,t])=>[inwardX(x),y,z,inwardX(t)]),s,['slate','flank','slate']);
-
-    skinPatch('主翼末端浅灰区',s,[
-      [3.82,2.98],[4.32,2.98],[4.12,3.52],[3.68,3.50]
-    ],wingY,'edge');
-    seam('主翼控制面分缝',s,[[1.55,4.25],[2.15,4.15],[2.65,3.97],[3.15,3.78]],
-      .032,wingY,'seam');
-    seam('主翼内侧折线',s,[[1.12,.05],[1.55,.35],[2.15,1.15],[2.62,1.85]],
-      .025,wingY,'seam');
-    skinPatch('翼面检修盖色块',s,[
-      [1.95,2.55],[2.35,2.68],[2.48,2.92],[2.08,2.82]
-    ],wingY,'panel');
-    seam('翼面小识别标记',s,[[2.88,2.95],[3.06,3.05]],.055,wingY,'accent');
-
-    skinPatch('尾翼浅灰尖',s,[
-      [2.42,6.18],[2.62,6.20],[2.45,6.58],[2.26,6.50]
-    ],tailY,'edge');
-  }
-
-  const podY = -0.64, podFront = -.94;
-  (function centerPod() {
-    const sections = [
-      [0,.162,.176],[.027,.190,.204],[.090,.213,.224],
-      [.220,.229,.236],[.241,.230,.236],[.263,.230,.236],
-      [.535,.231,.233],[1.805,.224,.226],[2.040,.210,.212],
-      [2.250,.166,.171],[2.380,.102,.110],[2.435,.025,.032]
-    ];
-    const shell = loft('中线双窗吊舱外壳',sections.map(([z,w,h])=>
-      ellipseRing(20,0,podY,podFront+z,w,h)),
-      k=>k===4?'podRing':k<3 || k>8?'podCap':'podShell','podCap','podCap');
-    shell.userData.centerPod = true;
-
-    function optic(name,dy,w,h,exponent,tint) {
-      const p = part(name), n = 16, normal = V(0,0,-1), y = podY+dy;
-      const make = (scale,z)=>Array.from({length:n},(_,i)=>{
-        const a=2*Math.PI*i/n, c=Math.cos(a), s=Math.sin(a);
-        return V(w*scale*Math.sign(c)*Math.pow(Math.abs(c),exponent),
-          y+h*scale*Math.sign(s)*Math.pow(Math.abs(s),exponent),z);
-      });
-      const outer=make(1,podFront-.002), rim=make(.87,podFront-.021);
-      const lens=make(.72,podFront-.013);
-      for (let i=0;i<n;i++) {
-        const j = next(i,n);
-        p.face([outer[i],outer[j],rim[j],rim[i]],'podRing',normal);
-        p.face([rim[i],rim[j],lens[j],lens[i]],'depth',normal);
-      }
-      p.face(lens,tint,normal);
-      const z = podFront-.014;
-      p.face([V(-w*.46,y+h*.25,z),V(-w*.27,y+h*.51,z),
-        V(w*.34,y+h*.51,z),V(w*.47,y+h*.25,z)],'podGlint',normal);
-      p.finish();
-    }
-    optic('吊舱蓝色小窗',.091,.091,.047,.58,'podBlue');
-    optic('吊舱深色主窗',-.062,.105,.086,.86,'podGlass');
-
-    const mountZ = [-.49,-.26,.03,.38,.69,.90];
-    const widths = [.045,.055,.064,.067,.060,.043];
-    const top = mountZ.map((z,i)=>[0,bodyLine(z,9).y+.062,z,widths[i]]);
-    const bottom = mountZ.map((z,i)=>[0,podY+.170,z,widths[i]*.82]);
-    const A = row => V(-row[3],row[1],row[2]);
-    const B = row => V(row[3],row[1],row[2]);
-    const mount = part('嵌入机腹的短挂架');
-    for (let i=0;i<mountZ.length-1;i++) {
-      const j = i+1;
-      mount.face([A(top[i]),A(top[j]),A(bottom[j]),A(bottom[i])],'slate',V(-1,0,0));
-      mount.face([B(top[i]),B(top[j]),B(bottom[j]),B(bottom[i])],'flank',V(1,0,0));
-      mount.face([A(top[i]),B(top[i]),B(top[j]),A(top[j])],'flank',V(0,1,0));
-      mount.face([A(bottom[i]),B(bottom[i]),B(bottom[j]),A(bottom[j])],'slate',V(0,-1,0));
-    }
-    for (const i of [0,mountZ.length-1]) {
-      mount.face([A(top[i]),B(top[i]),B(bottom[i]),A(bottom[i])],
-        'podRing',V(0,0,i===0?-1:1));
-    }
-    mount.finish();
-
-    const badge = part('吊舱侧面红色识别标记');
-    const onShell = (z,a)=>{
-      const t = clamp((z-.535)/(1.805-.535),0,1);
-      return V(lerp(.231,.224,t)*Math.cos(a)+.004,
-        podY+lerp(.233,.226,t)*Math.sin(a),podFront+z);
-    };
-    badge.face([onShell(1.525,.11),onShell(1.635,.11),
-      onShell(1.635,.44),onShell(1.525,.44)],'accent',V(1,0,0));
-    badge.finish();
-  })();
-
-  return model;
-}
 /* 单网格尺寸边界（JAM 模型用）：Box3 超界或含 NaN → 按比例缩回 */
 function normalizeModel(mesh, maxX, maxY, maxZ){
   maxX = maxX || 5; maxY = maxY || 2.2; maxZ = maxZ || 6;
@@ -5004,9 +4222,7 @@ function buildSuperSylphObj(){
   return _superSylphBase.clone(true);   // 深克隆：几何/材质共享，仅节点树独立（模型只构建一次）
 }
 
-/* ---------------- 班西女妖（卡通实体版）：保留 1:200 尺度与轮廓，材质换赛璐璐 ---------------- */
-var BAN_LEN = 12700, BAN_SPAN = 26000;
-var BANSHEE_GEO = null;
+/* ---------------- 班西女妖部位数据：BAN_WING/BAN_ENGINES 供 BAN_PARTS（部位命中球）使用 ---------------- */
 var BAN_WING = { upper: { rootZ:  1400, tipZ:  4600, halfSpan:  9800 },   // 前掠上翼（X 上支）
                  lower: { rootZ:  -600, tipZ: -4200, halfSpan:  9000 },   // 后掠下翼（X 下支）
                  mid:   { rootZ:  3200, tipZ:  5200, halfSpan:  5200 } };  // 前小翼
@@ -5014,94 +4230,6 @@ var BAN_ENGINES = [
   [-5400,  890,  3050], [5400,  890,  3050], [-8300,  960,  4210], [8300,  960,  4210],
   [-4950,  -10, -2010], [4950,  -10, -2010], [-7650,   40, -3450], [7650,   40, -3450]
 ];
-function banSlab(fill, z0, z1, w0, w1, yc0, yc1, h0, h1, xo0, xo1){
-  xo0 = xo0 || 0; xo1 = xo1 || 0;
-  var a = [[xo0 - w0, yc0 + h0, z0], [xo0 + w0, yc0 + h0, z0], [xo0 + w0, yc0 - h0, z0], [xo0 - w0, yc0 - h0, z0]];
-  var b = [[xo1 - w1, yc1 + h1, z1], [xo1 + w1, yc1 + h1, z1], [xo1 + w1, yc1 - h1, z1], [xo1 - w1, yc1 - h1, z1]];
-  quad(fill, a[0], a[1], b[1], b[0]);
-  quad(fill, a[3], b[3], b[2], a[2]);
-  quad(fill, a[0], b[0], b[3], a[3]);
-  quad(fill, a[1], a[2], b[2], b[1]);
-  quad(fill, a[0], a[3], a[2], a[1]);
-  quad(fill, b[0], b[1], b[2], b[3]);
-}
-function banWing(fill, halfSpan, rootZ, tipZ, rootC, tipC, yRoot, yTip, th){
-  var c = {
-    rLEt: [0, yRoot + th, rootZ - rootC * 0.5], rTEt: [0, yRoot + th, rootZ + rootC * 0.5],
-    rLEb: [0, yRoot - th, rootZ - rootC * 0.5], rTEb: [0, yRoot - th, rootZ + rootC * 0.5],
-    tLEt: [halfSpan, yTip + th * 0.4, tipZ - tipC * 0.5], tTEt: [halfSpan, yTip + th * 0.4, tipZ + tipC * 0.5],
-    tLEb: [halfSpan, yTip - th * 0.4, tipZ - tipC * 0.5], tTEb: [halfSpan, yTip - th * 0.4, tipZ + tipC * 0.5]
-  };
-  var pos = warpedBox(c);
-  fill.push.apply(fill, pos);
-  fill.push.apply(fill, mirrorPos(pos));
-}
-function banNacelle(fill, detail, x, y, z, r, len){
-  var n = 8, i, k;
-  var zs = [z + len * 0.42, z + len * 0.1, z - len * 0.32, z - len * 0.5];
-  var rs = [r * 0.62, r, r, r * 0.86];
-  for (i = 0; i < zs.length - 1; i++)
-    for (k = 0; k < n; k++){
-      var a1 = k / n * TAU, a2 = (k + 1) / n * TAU;
-      quad(fill,
-        [x + Math.cos(a1) * rs[i], y + Math.sin(a1) * rs[i], zs[i]],
-        [x + Math.cos(a2) * rs[i], y + Math.sin(a2) * rs[i], zs[i]],
-        [x + Math.cos(a2) * rs[i + 1], y + Math.sin(a2) * rs[i + 1], zs[i + 1]],
-        [x + Math.cos(a1) * rs[i + 1], y + Math.sin(a1) * rs[i + 1], zs[i + 1]]);
-    }
-  var zN = z - len * 0.5, zT = z + len * 0.56;
-  for (k = 0; k < n; k++){
-    var b1 = k / n * TAU, b2 = (k + 1) / n * TAU;
-    tri(fill, [x + Math.cos(b1) * rs[3], y + Math.sin(b1) * rs[3], zs[3]],
-             [x + Math.cos(b2) * rs[3], y + Math.sin(b2) * rs[3], zs[3]],
-             [x, y, zN]);
-    tri(fill, [x + Math.cos(b2) * rs[0], y + Math.sin(b2) * rs[0], zs[0]],
-             [x + Math.cos(b1) * rs[0], y + Math.sin(b1) * rs[0], zs[0]],
-             [x, y, zT]);
-  }
-  for (i = 0; i < zs.length; i++) ringSegs(detail, x, y, zs[i], rs[i], rs[i], 8);
-}
-function bansheeGeo(){
-  if (BANSHEE_GEO) return BANSHEE_GEO;
-  var fill = [], detail = [], i, k;
-  /* 细长舰体（鼻 +Z）：针状鼻 → 宽平舰体 → 收尾 */
-  fill.push.apply(fill, loftSolid([
-    { z:  5000, w:   90, top:  300, bot:  200 },
-    { z:  3200, w:  380, top:  520, bot:   80 },
-    { z:   800, w:  560, top:  620, bot: -100 },
-    { z: -1800, w:  540, top:  640, bot: -140 },
-    { z: -4400, w:  420, top:  560, bot:  -40 },
-    { z: -6200, w:  150, top:  380, bot:  140 }
-  ], { noseTip: [0, 240, 7600] }));
-  /* 舰背脊板 + 高尾垂尾 + 腹鳍 */
-  banSlab(fill,  2600, -4600,  160,  240,  640,  560, 320, 380);
-  banSlab(fill, -2200, -5600,  300,   80,  900, 1250,  40, 300);
-  banSlab(fill, -1800, -5200,  200,  120, -140, -160, 260, 200);
-  /* X 翼：前掠上支 / 后掠下支 / 前小翼（俯视 X 剪影） */
-  banWing(fill, BAN_WING.upper.halfSpan, BAN_WING.upper.rootZ, BAN_WING.upper.tipZ, 3400, 1200,  780,  980, 240);
-  banWing(fill, BAN_WING.lower.halfSpan, BAN_WING.lower.rootZ, BAN_WING.lower.tipZ, 3200, 1300,  -80,   60, 220);
-  banWing(fill, BAN_WING.mid.halfSpan,   BAN_WING.mid.rootZ,   BAN_WING.mid.tipZ,  1700,  800,  900, 1100, 150);
-  /* 舰首两侧前伸小翼（参考图鼻侧） */
-  banSlab(fill,  4400,  5600,  260,  160,  420,  520,  90,  70,  220,  760);
-  banSlab(fill,  4400,  5600,  260,  160,  420,  520,  90,  70, -220, -760);
-  for (k = 0; k < BAN_ENGINES.length; k++)
-    banNacelle(fill, detail, BAN_ENGINES[k][0], BAN_ENGINES[k][1], BAN_ENGINES[k][2], 230, 1400);
-  /* 尾部主喷口 ×3 */
-  for (k = -1; k <= 1; k++)
-    banNacelle(fill, detail, k * 300, 200, -6300, 260, 1200);
-  /* 羽状翼尖：上下翼尖各 3 片薄板扇（参考图翼尖羽枝） */
-  var tipY1 = 980, tipZ1 = 4600, tipY2 = 60, tipZ2 = -4200;
-  for (k = 0; k < 3; k++){
-    var fo = k * 260;
-    banSlab(fill, tipZ1 + fo, tipZ1 + fo + 1400, 140, 60, tipY1, tipY1 + 40, 420, 300, 9600 + k * 140, 9900 + k * 160);
-    banSlab(fill, tipZ1 + fo, tipZ1 + fo + 1400, 140, 60, tipY1, tipY1 + 40, 420, 300, -9600 - k * 140, -9900 - k * 160);
-    banSlab(fill, tipZ2 - fo, tipZ2 - fo - 1400, 140, 60, tipY2, tipY2 + 40, 380, 280, 8800 + k * 140, 9100 + k * 160);
-    banSlab(fill, tipZ2 - fo, tipZ2 - fo - 1400, 140, 60, tipY2, tipY2 + 40, 380, 280, -8800 - k * 140, -9100 - k * 160);
-  }
-  var fillGeo = geoFromPos(fill);
-  BANSHEE_GEO = { fill: fillGeo, edge: new THREE.EdgesGeometry(fillGeo, 25), detail: geoFromPos(detail) };
-  return BANSHEE_GEO;
-}
 /* ---------------- 预警机 AWACS 视觉：来自 awacs_preview.html（毒液式双尾撑预警机） ---------------- */
 var PAL = {
   hull:   0x5d6b78,
@@ -5230,14 +4358,14 @@ function createSciFiAWACS(){
   var g = new THREE.Group();
   g.name = 'awacsGroup';
   var M = {
-    hull:   new THREE.MeshLambertMaterial({ color: PAL.hull, flatShading: true }),
-    hull2:  new THREE.MeshLambertMaterial({ color: PAL.hull2, flatShading: true }),
-    belly:  new THREE.MeshLambertMaterial({ color: PAL.belly, flatShading: true }),
-    radome: new THREE.MeshLambertMaterial({ color: PAL.radome, flatShading: true }),
-    dark:   new THREE.MeshLambertMaterial({ color: PAL.dark, flatShading: true }),
-    teal:   new THREE.MeshLambertMaterial({ color: PAL.teal, flatShading: true }),
-    amber:  new THREE.MeshLambertMaterial({ color: PAL.amber, flatShading: true }),
-    engIn:  new THREE.MeshLambertMaterial({ color: PAL.engIn, flatShading: true }),
+    hull:   new THREE.MeshLambertMaterial({ color: PAL.hull }),
+    hull2:  new THREE.MeshLambertMaterial({ color: PAL.hull2 }),
+    belly:  new THREE.MeshLambertMaterial({ color: PAL.belly }),
+    radome: new THREE.MeshLambertMaterial({ color: PAL.radome }),
+    dark:   new THREE.MeshLambertMaterial({ color: PAL.dark }),
+    teal:   new THREE.MeshLambertMaterial({ color: PAL.teal }),
+    amber:  new THREE.MeshLambertMaterial({ color: PAL.amber }),
+    engIn:  new THREE.MeshLambertMaterial({ color: PAL.engIn }),
     glowT:  new THREE.MeshBasicMaterial({ color: 0x7fe8e0 }),
     glowA:  new THREE.MeshBasicMaterial({ color: 0xffcf6a }),
     glowR:  new THREE.MeshBasicMaterial({ color: 0xff8a55 })
@@ -5551,15 +4679,15 @@ function createBansheeVisual(){
   var DEG = Math.PI / 180;
   var ENVELOPE = { minX: -90, maxX: 90, minY: -15, maxY: 35, minZ: -65, maxZ: 65 };
   const MATS = {
-    hullDark:  new THREE.MeshLambertMaterial({ color: 0x2b343b, flatShading: true }),
-    hullMid:   new THREE.MeshLambertMaterial({ color: 0x3f4a52, flatShading: true }),
-    hullLight: new THREE.MeshLambertMaterial({ color: 0x55636d, flatShading: true }),
-    panel:     new THREE.MeshLambertMaterial({ color: 0x414d55, flatShading: true }),
-    deck:      new THREE.MeshLambertMaterial({ color: 0x49555d, flatShading: true }),
-    deckLower: new THREE.MeshLambertMaterial({ color: 0x333d44, flatShading: true }),
-    deckEdge:  new THREE.MeshLambertMaterial({ color: 0x6f7c84, flatShading: true }),
-    metal:     new THREE.MeshLambertMaterial({ color: 0x1e262c, flatShading: true }),
-    glass:     new THREE.MeshLambertMaterial({ color: 0x122329, emissive: 0x0a1a20, flatShading: true })
+    hullDark:  new THREE.MeshLambertMaterial({ color: 0x2b343b }),
+    hullMid:   new THREE.MeshLambertMaterial({ color: 0x3f4a52 }),
+    hullLight: new THREE.MeshLambertMaterial({ color: 0x55636d }),
+    panel:     new THREE.MeshLambertMaterial({ color: 0x414d55 }),
+    deck:      new THREE.MeshLambertMaterial({ color: 0x49555d }),
+    deckLower: new THREE.MeshLambertMaterial({ color: 0x333d44 }),
+    deckEdge:  new THREE.MeshLambertMaterial({ color: 0x6f7c84 }),
+    metal:     new THREE.MeshLambertMaterial({ color: 0x1e262c }),
+    glass:     new THREE.MeshLambertMaterial({ color: 0x122329, emissive: 0x0a1a20 })
   };
   const LIGHT_MATS = {
     warm: new THREE.MeshBasicMaterial({ color: 0xffa45c }),
@@ -6346,10 +5474,29 @@ function ensureAudio(){
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       actx = new AC();
-      var len = Math.floor(actx.sampleRate * 0.25);
+      var len = Math.floor(actx.sampleRate * 0.7);       // bigboom noise(0.6) 需要 ≥0.6s 缓冲
       noiseBuf = actx.createBuffer(1, len, actx.sampleRate);
       var d = noiseBuf.getChannelData(0);
       for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      /* 主增益：全部音效/引擎/无线电经此 → 音量滑块、暂停压低、M 静音真正生效 */
+      masterGain = actx.createGain();
+      masterGain.gain.value = muted ? 0 : gameOpts.vol;
+      masterGain.connect(actx.destination);
+      /* 发动机低频链：锯齿波 → 低通 → 增益 → masterGain（updateEngineSound 每帧调制频率/增益） */
+      engOsc = actx.createOscillator();
+      engOsc.type = 'sawtooth';
+      engOsc.frequency.value = 46;
+      var engFilter = actx.createBiquadFilter();
+      engFilter.type = 'lowpass';
+      engFilter.frequency.value = 240;
+      engGain = actx.createGain();
+      engGain.gain.value = 0;
+      engOsc.connect(engFilter);
+      engFilter.connect(engGain);
+      engGain.connect(masterGain);
+      engOsc.start();
+      /* 无线电模块（独立脚本）共享此上下文与主增益 */
+      try{ globalThis.__yukikazeAudio = { ctx: actx, master: masterGain }; }catch(e2){}
     }
     if (actx.state === 'suspended') actx.resume();
   }catch(e){ actx = null; }
@@ -6389,6 +5536,7 @@ function sfx(k){
     case 'boom':   noise(0.22, 0.045); tone(150, 40, 0.22, 'sawtooth', 0.03); break;
     case 'bigboom':noise(0.6, 0.10); tone(110, 28, 0.6, 'sawtooth', 0.065); break;
     case 'hurt':   tone(150, 55, 0.28, 'square', 0.05); break;
+    case 'shield': tone(520, 700, 0.08, 'sine', 0.028); break;   // 护盾吸收：短促上行音
     case 'pickup': tone(520, 780, 0.08, 'square', 0.035); break;
     case 'warn':   tone(300, 290, 0.4, 'square', 0.038); toneAt(300, 290, 0.4, 'square', 0.038, 0.5); break;
     case 'msl':    tone(260, 80, 0.28, 'sawtooth', 0.026); break;
@@ -6407,11 +5555,11 @@ function setMasterVol(v, ramp){                          // 主音量（切模�
   }catch(e){}
 }
 function updateEngineSound(dt){                          // 发动机低频：随速度/加力升高
-  if (!engOsc || !engGain || muted) return;
+  if (!engOsc || !engGain) return;
   try{
     var target = 46 + (player.speed || 0) * 0.05 + (player.ab ? 26 : 0);
     engOsc.frequency.value += (target - engOsc.frequency.value) * Math.min(1, dt * 2);
-    var g = (player.alive && state === 'playing' && !photoCam.on) ? 0.045 + (player.ab ? 0.03 : 0) : 0.0;
+    var g = (player.alive && state === 'playing' && !photoCam.on && !muted) ? 0.045 + (player.ab ? 0.03 : 0) : 0.0;
     engGain.gain.value += (g - engGain.gain.value) * Math.min(1, dt * 3);
   }catch(e){}
 }
@@ -6449,11 +5597,12 @@ var state = 'menu';
 var MODE = 'title';                                    // title | recon | faf —— 单引擎多模式状态机（标题按钮只调 setMode）
 var radio = null;                                      // 无线电对话实例（startGame 时创建）
 /* ---------------- 选项与难度（localStorage 持久化） ---------------- */
-var gameOpts = { sens: 1.0, vol: 0.6, diff: 'normal', hud: true };
+var gameOpts = { sens: 1.0, vol: 0.6, diff: 'normal', hud: true, invertY: false };
 var tutorialShown = { faf: false, recon: false };
 try{
   var _savedOpts = JSON.parse(localStorage.getItem('inkraid_opts') || 'null');
-  if (_savedOpts){ gameOpts.sens = _savedOpts.sens || 1; gameOpts.vol = _savedOpts.vol !== undefined ? _savedOpts.vol : 0.6; gameOpts.diff = _savedOpts.diff || 'normal'; gameOpts.hud = _savedOpts.hud !== false; }
+  /* sens 钳制到滑杆量程 0.5~2.5（手改/损坏的存档不再产生离群灵敏度；clamp 为顶层函数声明，已提升） */
+  if (_savedOpts){ gameOpts.sens = clamp(Number(_savedOpts.sens) || 1, 0.5, 2.5); gameOpts.vol = _savedOpts.vol !== undefined ? _savedOpts.vol : 0.6; gameOpts.diff = _savedOpts.diff || 'normal'; gameOpts.hud = _savedOpts.hud !== false; gameOpts.invertY = _savedOpts.invertY === true; }
   tutorialShown.faf = localStorage.getItem('inkraid_tut_faf') === '1';
   tutorialShown.recon = localStorage.getItem('inkraid_tut_recon') === '1';
 }catch(e){}
@@ -6472,7 +5621,7 @@ var bannerText = '', bannerTime = 0, bannerDur = 1;
 var hurtT = 0, flash = 0;
 try{ best = parseInt(localStorage.getItem('inkraid_recon_best') || '0', 10) || 0; }catch(e){ best = 0; }
 var pBullets = [], eBullets = [], enemies = [], friendlies = [], parts = [], texts = [];
-var missiles = [], flares = [], anomalies = [];
+var missiles = [], flares = [], anomalies = [];   // missiles[].life=档案设计寿命（射程预算 spd×life，见各生成点）；当前树无递减——弹体由命中/撞地/干扰弹诱爆移除
 var bossRef = null, bansheeRef = null, bgBanshee = null, bansheeMode = false;
 var mslTarget = null, lockT = 0, manualLockTgt = null;   // manualLockTgt：Tab 手动锁（自动锁定不抢占）
 
@@ -6537,6 +5686,8 @@ function assistLevel(rate){
 var keys = {};
 var fireHeld = false, abHeld = false;
 var joy = { id: null, dx: 0, dy: 0 };
+/* 触屏开火按 pointerId 计数：多指同按开火区时，任一指抬起不再误清 fireHeld（输入审计 D4/C4） */
+var fireTouchIds = {};
 function togglePod(){
   tgtCamForceOff('进入吊舱');                            // 互斥：吊舱退出目标追踪
   pod.on = !pod.on;
@@ -6546,34 +5697,39 @@ function togglePod(){
   if (state === 'playing') addTextP(pod.on ? '侦察吊舱下视 LOOKDOWN' : '追尾视角', 1.0, C.hud);
 }
 window.addEventListener('keydown', function(e){
-  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab'].indexOf(e.code) >= 0) e.preventDefault();
+  /* preventDefault 仅在游玩态生效：菜单/暂停页保留 Tab 焦点导航、Space 按钮激活、方向键调节滑杆 */
+  if (state === 'playing' && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab'].indexOf(e.code) >= 0) e.preventDefault();
   ensureAudio();
-  /* 全局镜头键（双模式，先于模式分流处理）：H 隐显 HUD · P 拍照环绕 · O 观察 · K 截图 */
+  /* 全局镜头键（双模式，先于模式分流处理）：H 隐显 HUD · P 拍照环绕 · O 观察 · K 截图
+     全部带 !e.repeat 守卫：按住不连发（输入审计 S1） */
   if (e.code === 'KeyH' && state === 'playing'){
+    if (e.repeat) return;
     hudVisible = !hudVisible;
     addTextP(hudVisible ? 'HUD 显示' : 'HUD 隐藏（拍照模式）', 0.9, C.hud);
     return;
   }
-  if (e.code === 'KeyP' && state === 'playing'){ togglePhotoCam(); return; }
-  if (e.code === 'KeyO' && state === 'playing'){ toggleObsCam(); return; }
-  if (e.code === 'KeyK' && state === 'playing' && photoCam.on){ screenshotDownload(); return; }
+  if (e.code === 'KeyP' && state === 'playing' && !e.repeat){ togglePhotoCam(); return; }
+  if (e.code === 'KeyO' && state === 'playing' && !e.repeat){ toggleObsCam(); return; }
+  if (e.code === 'KeyK' && state === 'playing' && photoCam.on && !e.repeat){ screenshotDownload(); return; }
   if (e.code === 'Escape'){
+    if (e.repeat) return;
     tgtCamForceOff('ESC');                                 // 退出目标追踪
     if (state === 'playing' || state === 'paused'){ togglePause(); return; }   // Esc = 暂停（退出经暂停页 MENU）
   }
   if (MODE === 'faf'){
     /* FAF 键位：Tab 锁定 · 1 导弹 · 2 热诱弹 · Space 机炮 · Shift 加力 · 右键开镜 · C 自由观察；V/G/B 侦察键禁用 */
-    if (e.code === 'KeyM'){ muted = !muted; if (state === 'playing') addTextP(muted ? '音效 OFF' : '音效 ON', 0.8, C.hud); return; }
+    if (e.code === 'KeyM' && !e.repeat){ muted = !muted; if (radio) radio.muted = muted; if (state === 'playing') addTextP(muted ? '音效 OFF' : '音效 ON', 0.8, C.hud); return; }
     if (state !== 'playing'){ keys[e.code] = true; return; }
     if (e.code === 'KeyV' || e.code === 'KeyG' || e.code === 'KeyB') return;   // 侦察专用键：禁用
-    if (e.code === 'Digit1' || e.code === 'Numpad1'){ fireMissiles(); return; }
+    if (e.code === 'Digit1' || e.code === 'Numpad1'){ if (!e.repeat) fireMissiles(); return; }
     if (e.code === 'Digit2' || e.code === 'Numpad2'){
       if (!e.repeat){ flareHeld = true; dropFlares(); }   // 按下：单次 1 簇（e.repeat 忽略）
       keys['Digit2'] = keys['Numpad2'] = true;
       return;
     }
-    if (e.code === 'KeyC'){ toggleFafLook(); return; }                          // 自由观察
+    if (e.code === 'KeyC' && !e.repeat){ toggleFafLook(); return; }             // 自由观察
     if (e.code === 'KeyF'){                                                     // 鼠标指向开关
+      if (e.repeat) return;
       mouseAim.on = !mouseAim.on;
       resetMouseStick();
       addTextP(mouseAim.on ? '鼠标控制 ON // 指针锁定' : '鼠标控制 OFF // 键盘/摇杆飞行', 1.6, C.hud);
@@ -6581,9 +5737,9 @@ window.addEventListener('keydown', function(e){
       else if (plLocked) document.exitPointerLock();
       return;
     }
-    if (e.code === 'KeyT'){ tgtCamToggle(); return; }                           // 目标追踪视角
-    if (e.code === 'Tab'){ e.preventDefault(); cycleLock(); return; }
-    if (e.code === 'Backquote' && state === 'playing'){ dkSummon(); return; }   // ~ 召唤/脱离 跃动骑士
+    if (e.code === 'KeyT' && !e.repeat){ tgtCamToggle(); return; }              // 目标追踪视角
+    if (e.code === 'Tab'){ e.preventDefault(); if (!e.repeat) cycleLock(); return; }
+    if (e.code === 'Backquote' && state === 'playing' && !e.repeat){ dkSummon(); return; }   // ~ 召唤/脱离 跃动骑士
     /* 僚机指令 4/5/6/9（FAF 空闲键）：跟随 / 自由交战 / 集火锁定 / 分散规避 */
     if (e.code === 'Digit4' || e.code === 'Numpad4'){ setWingCmd('follow'); return; }
     if (e.code === 'Digit5' || e.code === 'Numpad5'){ setWingCmd('free'); return; }
@@ -6595,52 +5751,56 @@ window.addEventListener('keydown', function(e){
   if (MODE !== 'recon' && MODE !== 'title') { keys[e.code] = true; return; }   // faf 已在上方分流；标题页放行菜单键（Enter/Space 开始）
   if (e.code === 'KeyM'){
     muted = !muted;
+    if (radio) radio.muted = muted;                    // 音效与无线电静音联动（原独立 radio 分支不可达，已合并于此）
     if (state === 'playing') addTextP(muted ? '音效 OFF' : '音效 ON', 0.8, C.hud);
     return;
   }
-  /* 侦察特殊键统一到数字键位（与 FAF 的 1/2/Tab 对齐）；V/G/B/X/Z 保留为旧别名 */
-  if (e.code === 'KeyV' || e.code === 'Digit3' || e.code === 'Numpad3'){
+  /* 侦察特殊键统一到数字键位（与 FAF 的 1/2/Tab 对齐）；V/G/B/X/Z 保留为旧别名
+     （X/G/B 的 Digit4/5/6 旧别名曾被上方僚机键遮蔽为死分支，已删——输入审计 B4） */
+  /* 侦察特殊键仅限游玩态：标题页按键不再改写对局状态（输入审计 S3/B5） */
+  if (state === 'playing' && (e.code === 'KeyV' || e.code === 'Digit3' || e.code === 'Numpad3')){
+    if (e.repeat) return;
     togglePod();
     return;
   }
   if (pod.cam && (e.code === 'KeyZ' || e.code === 'KeyX' || e.code === 'Digit7' || e.code === 'Numpad7' || e.code === 'Digit8' || e.code === 'Numpad8')){
     var zin = (e.code === 'KeyZ' || e.code === 'Digit7' || e.code === 'Numpad7');
-    pod.fov = clamp(pod.fov + (zin ? -2 : 2), 22, 32);   // 真实光学变焦
+    pod.fov = clamp(pod.fov + (zin ? -2 : 2), 24, 45);   // 真实光学变焦（与 README/滚轮一致 24~45，输入审计 C4/S2）
     return;
   }
-  if (e.code === 'KeyN'){
+  if (e.code === 'KeyN' && state === 'playing'){
+    if (e.repeat) return;
     FL.assist = !FL.assist;
     if (state === 'playing') addTextP(FL.assist ? '辅助回正 ON' : '自由专家姿态', 0.8, C.hud);
     return;
   }
   if (e.code === 'Backquote'){                           // ~ 召唤/脱离 跃动骑士（双模式通用）
-    if (state === 'playing'){ dkSummon(); return; }
+    if (state === 'playing' && !e.repeat){ dkSummon(); return; }
   }
-  /* 僚机指令 4/5/6/9（侦察模式同样空闲）：跟随 / 自由交战 / 集火锁定 / 分散规避 */
-  if (e.code === 'Digit4' || e.code === 'Numpad4'){ setWingCmd('follow'); return; }
-  if (e.code === 'Digit5' || e.code === 'Numpad5'){ setWingCmd('free'); return; }
-  if (e.code === 'Digit6' || e.code === 'Numpad6'){ setWingCmd('focus'); return; }
-  if (e.code === 'Digit9' || e.code === 'Numpad9'){ setWingCmd('evade'); return; }
-  if (e.code === 'KeyR'){ rescueT = 1.2; return; }
+  /* 僚机指令 4/5/6/9（侦察模式同样空闲，仅游玩态）：跟随 / 自由交战 / 集火锁定 / 分散规避 */
+  if (state === 'playing' && (e.code === 'Digit4' || e.code === 'Numpad4')){ setWingCmd('follow'); return; }
+  if (state === 'playing' && (e.code === 'Digit5' || e.code === 'Numpad5')){ setWingCmd('free'); return; }
+  if (state === 'playing' && (e.code === 'Digit6' || e.code === 'Numpad6')){ setWingCmd('focus'); return; }
+  if (state === 'playing' && (e.code === 'Digit9' || e.code === 'Numpad9')){ setWingCmd('evade'); return; }
+  if (e.code === 'KeyR' && state === 'playing'){ rescueT = 1.2; return; }
   if (e.code === 'Enter' || e.code === 'Space'){
     if (state === 'menu' || state === 'over'){ MODE = 'recon'; startGame(); printModeDebug('recon'); }
     else if (state === 'paused') togglePause();
     if (state !== 'playing') return;
   }
   if (state !== 'playing'){ keys[e.code] = true; return; }
-  if (e.code === 'KeyJ' || e.code === 'Digit1' || e.code === 'Numpad1'){ fireMissiles(); return; }
-  if (e.code === 'Tab'){ e.preventDefault(); cycleLock(); return; }
-  if (e.code === 'KeyT'){ tgtCamToggle(); return; }        // 目标追踪视角（侦察模式同样可用）
+  if (e.code === 'KeyJ' || e.code === 'Digit1' || e.code === 'Numpad1'){ if (!e.repeat) fireMissiles(); return; }
+  if (e.code === 'Tab'){ e.preventDefault(); if (!e.repeat) cycleLock(); return; }
+  if (e.code === 'KeyT' && !e.repeat){ tgtCamToggle(); return; }        // 目标追踪视角（侦察模式同样可用）
   if (e.code === 'KeyC' || e.code === 'Digit2' || e.code === 'Numpad2'){
     if (!e.repeat){ flareHeld = true; dropFlares(); }     // 按下：单次 1 簇（e.repeat 忽略）
     keys[e.code] = true;
     return;
   }
-  if (e.code === 'KeyX' || e.code === 'Digit4' || e.code === 'Numpad4'){ yukiToggle(); return; }
-  if (e.code === 'KeyG' || e.code === 'Digit5' || e.code === 'Numpad5'){ autorunToggle(); return; }
-  if (e.code === 'KeyB' || e.code === 'Digit6' || e.code === 'Numpad6'){ b4Toggle(); return; }
+  if (e.code === 'KeyX' && !e.repeat){ yukiToggle(); return; }
+  if (e.code === 'KeyG' && !e.repeat){ autorunToggle(); return; }
+  if (e.code === 'KeyB' && !e.repeat){ b4Toggle(); return; }
   // 姿态键夺回改由 yukiAuthority 平滑处理（0.5s 持续输入）
-  if (e.code === 'KeyM'){ if (radio){ radio.muted = !radio.muted; addTextP(radio.muted ? '无线电静默' : '无线电恢复', 1.2, C.hudAmber); } return; }
   keys[e.code] = true;
 });
 window.addEventListener('keyup', function(e){ keys[e.code] = false; if (e.code === 'Digit2' || e.code === 'Numpad2' || e.code === 'KeyC'){ flareHeld = false; keys['Digit2'] = keys['Numpad2'] = keys['KeyC'] = false; } });
@@ -6654,7 +5814,7 @@ window.addEventListener('mousedown', function(e){
   if (e.button === 2){ e.preventDefault(); fireMissiles(); }
 });
 window.addEventListener('mouseup', function(e){
-  if (e.button === 0) fireHeld = false;
+  if (e.button === 0) fireHeld = Object.keys(fireTouchIds).length > 0;   // 触屏手指仍按着则保持
   if (e.button === 2) fafZoomHeld = false;
 });
 /* FAF 鼠标：Pointer Lock 相对位移 → 虚拟杆量（冲量累加，不乘 dt、不二次缩小）。
@@ -6667,21 +5827,28 @@ function resetMouseStick(){ mStick.rx = 0; mStick.ry = 0; mStick.x = 0; mStick.y
 window.addEventListener('mousemove', function(e){
   if (MODE !== 'faf' || state !== 'playing') return;
   if (!plLocked) return;                        // 未锁定指针：不控制（HUD 提示点击锁定）
+  var invY = (gameOpts && gameOpts.invertY) ? -1 : 1;   // 反转 Y 选项（标题页 optInv）
   if (fafLook.on){
-    fafLook.yaw -= (e.movementX || 0) * 0.0032;
-    fafLook.pitch = clamp(fafLook.pitch - (e.movementY || 0) * 0.0032, -0.9, 0.9);
+    /* 自由观察同样接入灵敏度滑块（原固定 0.0032，输入审计 D2/C3） */
+    var gf = (gameOpts ? gameOpts.sens : 1);
+    fafLook.yaw -= (e.movementX || 0) * 0.0032 * gf;
+    fafLook.pitch = clamp(fafLook.pitch - (e.movementY || 0) * 0.0032 * gf * invY, -0.9, 0.9);
     return;
   }
   if (mouseFlightFrozen()) return;              // 拍照/观察/吊舱：冻结鼠标飞行输入
   var g = (gameOpts ? gameOpts.sens : 1) * clamp(camera.fov / CAM.fov, 0.5, 1);   // 灵敏度滑块 × 开镜 FOV 比例（一次性）
   mStick.rx = clamp(mStick.rx + (e.movementX || 0) * MOUSE_SENS_X * g, -1, 1);
-  mStick.ry = clamp(mStick.ry - (e.movementY || 0) * MOUSE_SENS_Y * g, -1, 1);
+  mStick.ry = clamp(mStick.ry - (e.movementY || 0) * MOUSE_SENS_Y * g * invY, -1, 1);
   mStick.hold = STICK_HOLD_T;                   // 鼠标在动：保持累计杆量不被衰减吃掉
 });
 /* ---- Pointer Lock：点击画布锁定；ESC/失焦/切模式/释放并清零输入（防粘杆） ---- */
 document.addEventListener('pointerlockchange', function(){
   plLocked = (document.pointerLockElement === renderer.domElement);
   if (!plLocked) resetMouseStick();
+});
+document.addEventListener('pointerlockerror', function(){
+  /* 锁定被拒（浏览器策略/快速切换）不再静默：给出可操作提示（输入审计 D1） */
+  if (MODE === 'faf' && state === 'playing') addTextP('指针锁定失败 // 点击画布重试', 1.2, C.hudAmber);
 });
 stage.addEventListener('click', function(){
   if (MODE === 'faf' && state === 'playing' && !plLocked && mouseAim.on){
@@ -6690,9 +5857,9 @@ stage.addEventListener('click', function(){
 });
 /* 鼠标离开画布：清零杆量（防出画布后持续偏转） */
 stage.addEventListener('mouseleave', resetMouseStick);
-window.addEventListener('blur', function(){ for (var k in keys) keys[k] = false; fireHeld = false; flareHeld = false; rescueT = 0; fafZoomHeld = false; resetMouseStick(); });
+window.addEventListener('blur', function(){ for (var k in keys) keys[k] = false; fireHeld = false; flareHeld = false; rescueT = 0; fafZoomHeld = false; joy.id = null; joy.dx = 0; joy.dy = 0; abHeld = false; fireTouchIds = {}; resetMouseStick(); });
 document.addEventListener('visibilitychange', function(){
-  if (document.hidden){ flareHeld = false; fireHeld = false; fafZoomHeld = false; for (var k in keys) keys[k] = false; resetMouseStick(); }
+  if (document.hidden){ flareHeld = false; fireHeld = false; fafZoomHeld = false; for (var k in keys) keys[k] = false; joy.id = null; joy.dx = 0; joy.dy = 0; abHeld = false; fireTouchIds = {}; resetMouseStick(); }
 });
 
 /* ---------------- 玩家更新：姿态 / 速度 / 高度带 / 机炮自卫 ---------------- */
@@ -7862,7 +7029,7 @@ function updateRelay(dt){
   if (relay.siegeCd <= 0 && !bansheeMode){
     relay.siegeCd = rand(70, 110);
     var i, cn = 0;
-    for (i = 0; i < enemies.length; i++){ var ce = enemies[i]; if (ce.alive && ce.ai === 'jam' && ce.state !== 'ingress' && ce.state !== 'egress' && !ce.high) cn++; }
+    for (i = 0; i < enemies.length; i++){ var ce = enemies[i]; if (ce.alive && ce.ai === 'jam' && ce.state !== 'ingress' && ce.state !== 'egress') cn++; }
     var room = Math.max(0, JAM_MAX - cn);              // 围攻同样受同屏交战上限约束
     var tn = 0;
     for (i = 0; i < enemies.length; i++) if (enemies[i].alive && enemies[i].ai === 'jam') tn++;
@@ -7899,21 +7066,7 @@ function updateEnv(dt){
 var AI_Y_MIN = 450, AI_Y_MAX = 1050, AI_R_MAX = 2600;
 var AI_SCALE = 1;                                    // 敌机与玩家同尺度（0.85~1.1 倍）
 var JAM_MAX = 6, FAF_MAX = 6, jamSpawnCd = 0;              // JAM/FAF 上限 + 进场间隔
-var AI_SPD = 300, AI_SPD_FAST = 400, AI_TURN = 1.5;        // 巡航/狗斗 300（260~340）/ 拦截·攻击·脱离 400（350~460），最低 240
-function turnToward(h, dx, dy, dz, maxAng){
-  if (!isFinite(dx) || !isFinite(dy) || !isFinite(dz)) return h;
-  var l = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  if (l < 1e-6) return h;
-  dx /= l; dy /= l; dz /= l;
-  var dot = clamp(h.x * dx + h.y * dy + h.z * dz, -1, 1);
-  var ang = Math.acos(dot);
-  if (ang < 1e-4) return h;
-  var t = Math.min(1, maxAng / ang);
-  var nx = h.x + (dx - h.x) * t, ny = h.y + (dy - h.y) * t, nz = h.z + (dz - h.z) * t;
-  var nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-  h.x = nx / nl; h.y = ny / nl; h.z = nz / nl;
-  return h;
-}
+var AI_SPD = 300, AI_SPD_FAST = 400;        // 巡航/狗斗 300（260~340）/ 拦截·攻击·脱离 400（350~460），最低 240
 function aiPickFoe(e, list){
   var best = null, bd = 1e9, i;
   for (i = 0; i < list.length; i++){
@@ -7926,7 +7079,7 @@ function aiPickFoe(e, list){
 }
 function aiPatrolPoint(e){
   var a = rand(0, TAU), r = rand(400, 1100);   // 更集中：保证频繁接敌
-  var py = e.high ? clamp(player.y + rand(-300, 300), 9600, 11000) : Math.max(terrainHeightAt(e.x, e.z) + 120, player.y + rand(-260, 300));
+  var py = Math.max(terrainHeightAt(e.x, e.z) + 120, player.y + rand(-260, 300));
   return { x: player.x + Math.cos(a) * r, y: py, z: player.z + Math.sin(a) * r };
 }
 /* ---------------- 空战机动 AI：四元数限速转向 + 状态机 ----------------
@@ -7962,11 +7115,9 @@ function aiAim(e, tx, ty, tz, dt, rate){
   if (e.y < mLo && dy < 0) dy = 0.14;
   if (e.y > mHi && dy > 0) dy = -0.14;
   /* 地形预测：瞄准点若在山体以下，抬到山脊上方 → 提前爬升越岭（贴地不再钻山/滑移） */
-  if (!e.high){
-    var gAhead = terrainHeightAt(tx, tz) + 70;
-    var ty2 = e.y + dy * dl;
-    if (ty2 < gAhead){ dy = (gAhead - e.y) / dl; if (dy < 0.10) dy = 0.10; }
-  }
+  var gAhead = terrainHeightAt(tx, tz) + 70;
+  var ty2 = e.y + dy * dl;
+  if (ty2 < gAhead){ dy = (gAhead - e.y) / dl; if (dy < 0.10) dy = 0.10; }
   _vEye.set(e.x, e.y, e.z);
   _vTgt.set(e.x + dx, e.y + dy, e.z + dz);
   /* lookAt 的 -Z 指向 target：-Z 机头直接用；+Z 机头交换 eye/target */
@@ -8086,6 +7237,7 @@ function isJamSafe(e){ return e.ai === 'jam'; }
    尾焰为机体子节点，随四元数/滚转/倒飞一起转；随机体尾喷口 -Z 时焰面绕 Y 翻转 180°。 */
 var JET_TEX = null, JET_GEO2 = null;
 var _vTmpJ = new THREE.Vector3();
+var _mTmpJ = new THREE.Matrix4();                        // B15-5：喷口世界矩阵 scratch
 function initJetFlameTextures(){
   /* A. flameOuter 256×512：根部白黄→青蓝→橙红→紫红外缘→透明尖尾 + 纵向丝纹 + 轻噪声 */
   var cv = document.createElement('canvas'); cv.width = 256; cv.height = 512;
@@ -8174,7 +7326,7 @@ function attachJetFlame(group, nozzles, faction, size, dirZ){
   var jam = faction === 'jam';
   var coreCol = jam ? 0xffb7e8 : 0xc8f2ff;             // JAM 核心偏品红（结构同款）
   var plumeCol = jam ? 0xd23c6e : 0xff9a50;            // JAM 外羽流偏红
-  var ref = { parts: [], thr: 0, size: size || 1 };
+  var ref = { parts: [], thr: 0, size: size || 1, root: group };   // B15-5：实体组引用——每帧链遍历一次（原逐喷口 getWorldPosition）
   for (var i = 0; i < nozzles.length; i++){
     var grp = new THREE.Group();
     grp.position.set(nozzles[i].x, nozzles[i].y, nozzles[i].z);
@@ -8215,8 +7367,18 @@ function updateJetFlame(ref, throttle, dt){
   if (!ref) return;
   ref.thr += (clamp(throttle, 0, 1) - ref.thr) * Math.min(1, dt * 8);   // boost 平滑（≈0.15~0.25s）
   var th = ref.thr, s = ref.size, t = gtime;
+  /* B15-5：实体世界矩阵每帧更新一次，各喷口世界位置由其派生（矩阵链与原 getWorldPosition 等价） */
+  var rootG = ref.root;
+  if (rootG) rootG.updateWorldMatrix(true, false);
+  /* B16-2：perfLevel>=1（fpsAvg<48）跳过外羽流+马赫环细节层——内芯/辉光保留，块面感不变 */
+  var hideDetail = perfLevel >= 1;
   for (var i = 0; i < ref.parts.length; i++){
     var p = ref.parts[i];
+    if (hideDetail !== p._hid){
+      p._hid = hideDetail;
+      for (var k2 = 0; k2 < p.plume.length; k2++) p.plume[k2].visible = !hideDetail;
+      for (k2 = 0; k2 < p.mach.length; k2++) p.mach[k2].visible = !hideDetail;
+    }
     var fl = 0.94 + 0.04 * Math.sin(t * 47 + p.phase) + 0.03 * Math.sin(t * 89 + p.phase * 1.7);   // ±3~6% 高频抖动
     /* 内芯：普通 0.6~0.9 → 加力 1.2~1.6（×size，机身单位） */
     var cl = (0.62 + 1.05 * th) * s * fl;
@@ -8225,22 +7387,29 @@ function updateJetFlame(ref, throttle, dt){
       p.core[k].scale.set(1, cw, cl);
       p.core[k].material.opacity = 0.55 + 0.40 * th;
     }
-    /* 外羽流：普通 1.0~1.4 → 加力 2.2~3.0；追尾近距略降透明度防糊屏 */
-    p.grp.getWorldPosition(_vTmpJ);
-    var cd = camera.position.distanceTo(_vTmpJ);
-    var odim = clamp((cd - 26) / 46, 0.62, 1);
-    var ol = (1.05 + 2.05 * th) * s * fl;
-    var ow = (0.52 + 0.26 * th) * s;
-    for (k = 0; k < p.plume.length; k++){
-      p.plume[k].scale.set(1, ow, ol);
-      p.plume[k].material.opacity = (0.38 + 0.52 * th) * odim;
-    }
-    /* 马赫环：普通几乎不可见 → 加力亮起 + 轻微脉冲（随 boost 线性显现） */
-    var mo = th * th * (0.55 + 0.30 * Math.sin(t * 31 + p.phase));
-    for (k = 0; k < p.mach.length; k++){
-      p.mach[k].position.set(0, 0, (0.30 + k * 0.22) * ol);
-      p.mach[k].scale.setScalar((0.10 + 0.10 * th) * s * (1 + 0.1 * Math.sin(t * 37 + k * 1.3)));
-      p.mach[k].material.opacity = Math.max(0, mo);
+    /* 外羽流：普通 1.0~1.4 → 加力 2.2~3.0；追尾近距略降透明度防糊屏。
+       perfLevel>=1 时整段跳过（含世界位置链与马赫环脉冲）——B16-2 */
+    if (!hideDetail){
+      if (rootG){
+        p.grp.updateMatrix();
+        _mTmpJ.multiplyMatrices(rootG.matrixWorld, p.grp.matrix);
+        _vTmpJ.setFromMatrixPosition(_mTmpJ);
+      } else p.grp.getWorldPosition(_vTmpJ);
+      var cd = camera.position.distanceTo(_vTmpJ);
+      var odim = clamp((cd - 26) / 46, 0.62, 1);
+      var ol = (1.05 + 2.05 * th) * s * fl;
+      var ow = (0.52 + 0.26 * th) * s;
+      for (k = 0; k < p.plume.length; k++){
+        p.plume[k].scale.set(1, ow, ol);
+        p.plume[k].material.opacity = (0.38 + 0.52 * th) * odim;
+      }
+      /* 马赫环：普通几乎不可见 → 加力亮起 + 轻微脉冲（随 boost 线性显现） */
+      var mo = th * th * (0.55 + 0.30 * Math.sin(t * 31 + p.phase));
+      for (k = 0; k < p.mach.length; k++){
+        p.mach[k].position.set(0, 0, (0.30 + k * 0.22) * ol);
+        p.mach[k].scale.setScalar((0.10 + 0.10 * th) * s * (1 + 0.1 * Math.sin(t * 37 + k * 1.3)));
+        p.mach[k].material.opacity = Math.max(0, mo);
+      }
     }
     /* 喷口辉光：普通暗橙红 → 加力亮白黄，尺寸随 boost 略增 */
     p.glow.scale.setScalar((0.42 + 0.34 * th) * s);
@@ -8309,7 +7478,7 @@ function updateAiFx(e, dt){
   var thr = clamp((e.spd - 240) / 160, 0, 1);          // 巡航 300 短而稳定 → 拦截/攻击/脱离 400+ 拉长变亮
   updateJetFlame(e.jetFlame, thr, dt);
 }
-function removeAiFx(e){}
+function removeAiFx(e){}   // 有意空操作：尾焰/挂架均为 e.obj 子节点，scene.remove(e.obj) 即全部清理；保留钩子语义（10 处调用）
 /* AI 规避热诱弹：复用共享 flarePool（机后散开，继承速度），JAM 导弹可被诱离 */
 function aiDropFlares(e){
   var n = 1 + Math.floor(Math.random() * 2), spawned = 0;
@@ -8348,6 +7517,7 @@ function aiUpdate(e, dt, foeList, isJam){
   if (e.fireT === undefined) e.fireT = rand(0.5, 1.5);
   if (e.mnvCd === undefined) e.mnvCd = 0;
   if (e.mslT === undefined) e.mslT = rand(6, 12);
+  if (e.flash > 0) e.flash -= dt;                        // 命中闪缩衰减（防永久 1.12× 放大）
   /* ---- 和平实体（随机事件编队 / UNKNOWN mimic）：只飞航线，不索敌不攻击不规避 ---- */
   if (e.peaceful){
     e.stateT += dt;
@@ -8626,7 +7796,7 @@ function aiUpdate(e, dt, foeList, isJam){
   /* ---- 水平回中（退场/机动不受约束） ---- */
   var dxc = e.x - player.x, dzc = e.z - player.z;
   var hr = Math.sqrt(dxc * dxc + dzc * dzc);
-  if (false && hr > AI_R_MAX && !e.tgt && e.state !== 'egress' && e.state !== 'maneuver' && !e.high){   // 临时停用（排查 NaN）
+  if (false && hr > AI_R_MAX && !e.tgt && e.state !== 'egress' && e.state !== 'maneuver'){   // 临时停用（排查 NaN）
     _vA3.set(-dxc, 0, -dzc).normalize();
     _eulT.set(0, Math.atan2(_vA3.x, _vA3.z), 0, 'YXZ');
     _qT.setFromEuler(_eulT);
@@ -8664,7 +7834,7 @@ function aiUpdate(e, dt, foeList, isJam){
   if (e.y < yMin2){ e.y += (yMin2 - e.y) * Math.min(1, 2.5 * dt); aiDebug.yFix = (aiDebug.yFix || 0) + 1; }
   else if (e.y > yMax2){ e.y -= (e.y - yMax2) * Math.min(1, 2.5 * dt); aiDebug.yFix = (aiDebug.yFix || 0) + 1; }
   /* ---- 撞地判坠毁：切入地形直接爆炸（不再钳制贴地滑移/钻山） ---- */
-  if (!e.high && e.y < terrainHeightAt(e.x, e.z) + 4){
+  if (e.y < terrainHeightAt(e.x, e.z) + 4){
     boomFx(e.x, e.y, e.z, 1);
     sfx('boom');
     e.dying = 0.8; e.alive = true;
@@ -8828,8 +7998,9 @@ function aiDebugPrint(dt, list){
 }
 function spawnFriendly(x, y, z){
   if (friendlies.length >= FAF_MAX + 8) return;
-  /* 出生统一 3000m 左右（地形避让保留）；活动空域上下限已解除 */
-  y = Math.max(3000 + rand(-150, 150), terrainHeightAt(x !== undefined ? x : player.x, z !== undefined ? z : player.z) + 320);
+  /* 出生高度：尊重调用方给定的 y（仅保留地形下限 +320）；未给定时默认 3000±150 */
+  if (y === undefined) y = 3000 + rand(-150, 150);
+  y = Math.max(y, terrainHeightAt(x !== undefined ? x : player.x, z !== undefined ? z : player.z) + 320);
   var e = { type: 'faf', alive: true, hp: E_TYPES.faf.hp, x: x !== undefined ? x : player.x + rand(-1200, 1200), y: y,
     z: z !== undefined ? z : player.z + rand(-1200, 1200), spd: AI_SPD, r: 14 * (E_TYPES.faf.scale || 1), t: 0, vx: 0, vy: 0, vz: -AI_SPD,
     fireT: rand(1, 3), mslT: rand(6, 12), tgt: null, state: 'patrol', stateT: 0, pt: null,
@@ -8956,6 +8127,7 @@ function dkBeamMat(){
 }
 function updateDancingKnight(e, dt){
   if (!e.obj) return;                                   // 被击落/已移除：跳过
+  if (e.flash > 0) e.flash -= dt;                        // 命中闪缩衰减
   e.stateT += dt; e.t += dt;
   if (e.laserCd > 0) e.laserCd -= dt;
   var i, f;
@@ -9131,8 +8303,9 @@ function spawnJAM(type, x, y, z){
   }
   if (specialJamEnt && specialJamEnt.alive && x !== undefined &&
       Math.hypot(x - specialJamEnt.x, z - specialJamEnt.z) < 10000) return null;   // 与特殊 JAM 保持 10km+
-  /* 出生统一 3000m 左右（地形避让保留）；出生后活动空域上下限已解除 */
-  y = Math.max(3000 + rand(-150, 150), terrainHeightAt(x !== undefined ? x : player.x, z !== undefined ? z : player.z) + 320);
+  /* 出生高度：尊重调用方给定的 y（仅保留地形下限 +320）；未给定时默认 3000±150 */
+  if (y === undefined) y = 3000 + rand(-150, 150);
+  y = Math.max(y, terrainHeightAt(x !== undefined ? x : player.x, z !== undefined ? z : player.z) + 320);
   var e = { type: type || 'delta', alive: true, hp: spec.hp, hpMax: spec.hp,
     x: x !== undefined ? x : player.x + rand(-2000, 2000),
     y: y,
@@ -9193,9 +8366,12 @@ function spawnIngress(isJam, n){
   }
   return made;
 }
+var _foesScratch = [];                                   // B15-1：友军+玩家聚合列表——模块级复用，替代每帧 concat 分配
 function updateJAM(dt){
   var i, e;
-  var foes = friendlies.concat([player]);               // 每帧一次，不在循环内分配
+  var foes = _foesScratch; foes.length = 0;
+  for (i = 0; i < friendlies.length; i++) foes.push(friendlies[i]);
+  foes.push(player);                                     // aiUpdate→aiPickFoe 只读遍历，不跨帧持有（审计确认）
   for (i = 0; i < enemies.length; i++){
     e = enemies[i];
     if (e.type === 'banshee'){ updateBanshee(e, dt); continue; }
@@ -9343,6 +8519,7 @@ function killFriendly(e){
   e.alive = false;
   removeAiFx(e);
   if (e.obj){ scene.remove(e.obj); e.obj = null; }       // 修复：被击落友军模型残留在场景
+  if (e.beam){ scene.remove(e.beam); e.beam = null; }    // 修复：Dancing Knight 激光束残留
   boomFx(e.x, e.y, e.z, 1);
   sfx('boom');
   addText3D(e.x, e.y + 60, e.z, 'FAF 被击落', 1.4, C.hudRed);
@@ -9414,9 +8591,6 @@ function updateMissiles(dt){
         if (!terrainLOS(m.x, m.y, m.z, tgt.x, tgt.y, tgt.z)){
           tgt = m.target = null;
           maskStats.losBlocks++;
-          if (tgt === null && m.hostile){
-            if (m.target === player){}                   // （target 已置空，下面按 player 提示）
-          }
           if (m.lrm || (m.hostile && Math.hypot(m.x - player.x, m.y - player.y, m.z - player.z) < 6000)){
             addTextP('MISSILE LOST // TERRAIN MASKED', 1.6, C.hudAmber);
             maskStats.misses++;
@@ -9441,7 +8615,6 @@ function updateMissiles(dt){
     /* 灰白烟迹（限数） */
     m.trail.push([m.x, m.y, m.z]);
     if (m.trail.length > 14) m.trail.shift();
-    if (m.life <= 0){ boomFx(m.x, m.y, m.z, 0.6); if (m.banAam) banStats.mslSelf++; missiles.splice(i, 1); continue; }
     var facLocked = m.target && m.target.kind && m.target.faction;   // 锁定设施：导弹直击高伤（一击摧毁）
     if (facilityHitCheck(m.x, m.y, m.z, facLocked ? 999 : 30)){ boomFx(m.x, m.y, m.z, facLocked ? 2.4 : 1.2); missiles.splice(i, 1); continue; }   // 导弹命中地面设施（先于撞地判定）
     if (m.y < terrainHeightAt(m.x, m.z) + 5){            // 遮蔽导弹撞山自毁
@@ -9650,6 +8823,7 @@ function updateFxSprites(dt){
     }
   }
 }
+var _vBoomS = new THREE.Vector3();                        // B15-3：爆炸相机距离 scratch
 function boomFx(x, y, z, scale, shakeMul){
   scale = scale || 1;
   var i, n = Math.round(5 + scale * 4);
@@ -9665,8 +8839,9 @@ function boomFx(x, y, z, scale, shakeMul){
       vx: rand(-40, 40) * scale, vy: rand(10, 60) * scale, vz: rand(-40, 40) * scale,
       life: isSmoke ? rand(0.9, 1.6) : rand(0.3, 0.55), t: 0, grow: isSmoke ? 26 : 60, kind: isSmoke ? 'smoke' : 'fire' });
   }
-  /* 高空可见层：按相机距离自适应放大（10000 高度也能看到亮闪+烟柱） */
-  var distToCam = camera.position.distanceTo(new THREE.Vector3(x, y, z));
+  /* 高空可见层：按相机距离自适应放大（10000 高度也能看到亮闪+烟柱）——B15-3 scratch */
+  _vBoomS.set(x, y, z);
+  var distToCam = camera.position.distanceTo(_vBoomS);
   var farMul = clamp(distToCam / 4000, 1, 6);
   var boost = (pod.cam ? 1.5 : 1) * farMul;
   fxSpawn('flash', x, y, z, 0, 0, 0, 0.35, (180 + 120 * scale) * boost);
@@ -9834,6 +9009,7 @@ function bansheeFlak(e, ph){
   sfx('shootE');
 }
 function updateBanshee(e, dt){
+  if (e.flash > 0) e.flash -= dt;                        // 命中闪缩衰减
   if (e.dying > 0){
     e.dying -= dt;
     if (Math.random() < 0.55) boomFx(e.x + rand(-1600, 1600), e.y + rand(-250, 350), e.z + rand(-3200, 3200), 3);
@@ -10144,87 +9320,111 @@ function ciwsPart(parent, geo, mat, p, r, s){
   parent.add(m);
   return m;
 }
+/* B16-1：CIWS 静态零件按材质在所属组内合并——mergeParts（仓库标准合并：toNonIndexed +
+   computeVertexNormals，块面感不变）。运动组 traverse/elevation/barrelCluster/flash 结构保留；
+   arrayG 相对 traverse 固定 → 变换烘入 traverse 后合并。elevation 仅 2 件 2 材质，合并无收益，保留。 */
+function ciwsMerger(){
+  var map = [];
+  function part(parent, geo, mat, p, r, s, baseM){
+    var i, ent = null;
+    for (i = 0; i < map.length; i++) if (map[i].parent === parent && map[i].mat === mat){ ent = map[i]; break; }
+    if (!ent){ ent = { parent: parent, mat: mat, list: [] }; map.push(ent); }
+    var m = new THREE.Matrix4();
+    var q = new THREE.Quaternion();
+    if (r) q.setFromEuler(new THREE.Euler(r[0], r[1], r[2]));
+    m.compose(new THREE.Vector3(p ? p[0] : 0, p ? p[1] : 0, p ? p[2] : 0), q,
+      new THREE.Vector3(s ? s[0] : 1, s ? s[1] : 1, s ? s[2] : 1));
+    if (baseM) m.premultiply(baseM);
+    ent.list.push({ geo: geo, m: m });
+  }
+  function finish(){
+    for (var i = 0; i < map.length; i++){
+      var e = map[i];
+      e.parent.add(new THREE.Mesh(mergeParts(e.list), e.mat));
+    }
+  }
+  return { part: part, finish: finish };
+}
 function buildCIWS(){
   var root = new THREE.Group();
   var mHull = ciwsMat(0x8d979c), mHullD = ciwsMat(0x6b757b), mHullL = ciwsMat(0xa6b0b5);
   var mSteel = ciwsMat(0x5c646c), mDark = ciwsMat(0x2b3136), mBarrel = ciwsMat(0x464d53);
   var mRadome = ciwsMat(0xd9dee1), mBrass = ciwsMat(0xc0a050);
+  var MG = ciwsMerger();
   /* 1. 甲板座圈（静态） */
-  ciwsPart(root, new THREE.CylinderGeometry(1.30, 1.44, 0.16, 36), mHullD, [0, 0.08, 0]);
-  ciwsPart(root, new THREE.TorusGeometry(1.34, 0.03, 6, 44), mSteel, [0, 0.17, 0], [Math.PI / 2, 0, 0]);
+  MG.part(root, new THREE.CylinderGeometry(1.30, 1.44, 0.16, 36), mHullD, [0, 0.08, 0]);
+  MG.part(root, new THREE.TorusGeometry(1.34, 0.03, 6, 44), mSteel, [0, 0.17, 0], [Math.PI / 2, 0, 0]);
   for (var i = 0; i < 18; i++){
     var a = i / 18 * Math.PI * 2;
-    ciwsPart(root, new THREE.CylinderGeometry(0.035, 0.035, 0.07, 6), mDark, [Math.cos(a) * 1.20, 0.19, Math.sin(a) * 1.20]);
+    MG.part(root, new THREE.CylinderGeometry(0.035, 0.035, 0.07, 6), mDark, [Math.cos(a) * 1.20, 0.19, Math.sin(a) * 1.20]);
   }
-  ciwsPart(root, new THREE.CylinderGeometry(0.98, 1.10, 0.36, 32), mHull, [0, 0.34, 0]);
-  ciwsPart(root, new THREE.CylinderGeometry(1.08, 1.02, 0.09, 36), mHullL, [0, 0.56, 0]);
-  ciwsPart(root, new THREE.BoxGeometry(0.16, 0.28, 0.52), mHullD, [1.00, 0.42, 0.52]);
+  MG.part(root, new THREE.CylinderGeometry(0.98, 1.10, 0.36, 32), mHull, [0, 0.34, 0]);
+  MG.part(root, new THREE.CylinderGeometry(1.08, 1.02, 0.09, 36), mHullL, [0, 0.56, 0]);
+  MG.part(root, new THREE.BoxGeometry(0.16, 0.28, 0.52), mHullD, [1.00, 0.42, 0.52]);
   /* 2. 回转塔（绕 Y） */
   var traverse = new THREE.Group();
   traverse.position.y = 0.60;
   root.add(traverse);
-  ciwsPart(traverse, new THREE.CylinderGeometry(0.94, 0.98, 0.10, 36), mSteel, [0, 0.05, 0]);
-  ciwsPart(traverse, new THREE.BoxGeometry(2.16, 0.62, 2.34), mHull, [0, 0.41, 0.06]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.10, 0.50, 1.62), mHullD, [-1.05, 0.44, 0.10], [0, 0.16, 0]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.10, 0.50, 1.62), mHullD, [1.05, 0.44, 0.10], [0, -0.16, 0]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.94, 0.60, 2.06), mHull, [0, 1.02, 0.12]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.90, 0.68, 0.09), mHullL, [0, 1.02, -1.01], [0.32, 0, 0]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.70, 0.20, 1.80), mHullL, [0, 1.42, 0.20]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.50, 0.52, 0.42), mHullD, [0, 0.98, 1.28]);
-  for (i = 0; i < 4; i++) ciwsPart(traverse, new THREE.BoxGeometry(0.06, 0.54, 0.46), mHull, [-0.54 + i * 0.36, 0.98, 1.28]);
-  ciwsPart(traverse, new THREE.CylinderGeometry(0.34, 0.34, 0.07, 22), mHullD, [-0.34, 1.60, 0.72]);
+  MG.part(traverse, new THREE.CylinderGeometry(0.94, 0.98, 0.10, 36), mSteel, [0, 0.05, 0]);
+  MG.part(traverse, new THREE.BoxGeometry(2.16, 0.62, 2.34), mHull, [0, 0.41, 0.06]);
+  MG.part(traverse, new THREE.BoxGeometry(0.10, 0.50, 1.62), mHullD, [-1.05, 0.44, 0.10], [0, 0.16, 0]);
+  MG.part(traverse, new THREE.BoxGeometry(0.10, 0.50, 1.62), mHullD, [1.05, 0.44, 0.10], [0, -0.16, 0]);
+  MG.part(traverse, new THREE.BoxGeometry(1.94, 0.60, 2.06), mHull, [0, 1.02, 0.12]);
+  MG.part(traverse, new THREE.BoxGeometry(1.90, 0.68, 0.09), mHullL, [0, 1.02, -1.01], [0.32, 0, 0]);
+  MG.part(traverse, new THREE.BoxGeometry(1.70, 0.20, 1.80), mHullL, [0, 1.42, 0.20]);
+  MG.part(traverse, new THREE.BoxGeometry(1.50, 0.52, 0.42), mHullD, [0, 0.98, 1.28]);
+  for (i = 0; i < 4; i++) MG.part(traverse, new THREE.BoxGeometry(0.06, 0.54, 0.46), mHull, [-0.54 + i * 0.36, 0.98, 1.28]);
+  MG.part(traverse, new THREE.CylinderGeometry(0.34, 0.34, 0.07, 22), mHullD, [-0.34, 1.60, 0.72]);
   [-0.70, 0.70].forEach(function(cx){ [-0.62, 0.96].forEach(function(cz){
-    ciwsPart(traverse, new THREE.TorusGeometry(0.085, 0.022, 6, 16), mSteel, [cx, 1.60, cz], [0, Math.PI / 2, 0]);
+    MG.part(traverse, new THREE.TorusGeometry(0.085, 0.022, 6, 16), mSteel, [cx, 1.60, cz], [0, Math.PI / 2, 0]);
   }); });
-  ciwsPart(traverse, new THREE.BoxGeometry(0.03, 0.10, 1.30), ciwsMat(0xb3402e), [-1.085, 0.86, 0.30]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.03, 0.10, 1.30), ciwsMat(0xb3402e), [1.085, 0.86, 0.30]);
+  MG.part(traverse, new THREE.BoxGeometry(0.03, 0.10, 1.30), ciwsMat(0xb3402e), [-1.085, 0.86, 0.30]);
+  MG.part(traverse, new THREE.BoxGeometry(0.03, 0.10, 1.30), ciwsMat(0xb3402e), [1.085, 0.86, 0.30]);
   for (i = 0; i < 3; i++){
-    ciwsPart(traverse, new THREE.CylinderGeometry(0.022, 0.022, 0.42, 6), mSteel, [0.64, 1.72, -0.42 + i * 0.30]);
-    ciwsPart(traverse, new THREE.CylinderGeometry(0.022, 0.022, 0.42, 6), mSteel, [-0.64, 1.72, -0.42 + i * 0.30]);
+    MG.part(traverse, new THREE.CylinderGeometry(0.022, 0.022, 0.42, 6), mSteel, [0.64, 1.72, -0.42 + i * 0.30]);
+    MG.part(traverse, new THREE.CylinderGeometry(0.022, 0.022, 0.42, 6), mSteel, [-0.64, 1.72, -0.42 + i * 0.30]);
   }
-  /* 3. 火控雷达罩 + 相控阵 */
-  ciwsPart(traverse, new THREE.CylinderGeometry(0.24, 0.30, 0.34, 18), mHullD, [0, 1.69, 0.82]);
-  ciwsPart(traverse, new THREE.CylinderGeometry(0.66, 0.70, 0.10, 30), mHullL, [0, 1.90, 0.82]);
-  ciwsPart(traverse, new THREE.SphereGeometry(0.66, 30, 18, 0, Math.PI * 2, 0, Math.PI / 2), mRadome, [0, 1.95, 0.82]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.34, 0.30, 0.22), mHullD, [0, 1.66, 0.06]);
-  var arrayG = new THREE.Group();
-  arrayG.position.set(0, 1.82, 0.06);
-  arrayG.rotation.x = 0.16;
-  traverse.add(arrayG);
-  ciwsPart(arrayG, new THREE.BoxGeometry(0.86, 0.58, 0.05), mHull, [0, 0, 0.02]);
-  ciwsPart(arrayG, new THREE.BoxGeometry(0.76, 0.48, 0.09), mHullD);
+  /* 3. 火控雷达罩 + 相控阵（arrayG 固定于 traverse → 烘入合并） */
+  MG.part(traverse, new THREE.CylinderGeometry(0.24, 0.30, 0.34, 18), mHullD, [0, 1.69, 0.82]);
+  MG.part(traverse, new THREE.CylinderGeometry(0.66, 0.70, 0.10, 30), mHullL, [0, 1.90, 0.82]);
+  MG.part(traverse, new THREE.SphereGeometry(0.66, 30, 18, 0, Math.PI * 2, 0, Math.PI / 2), mRadome, [0, 1.95, 0.82]);
+  MG.part(traverse, new THREE.BoxGeometry(0.34, 0.30, 0.22), mHullD, [0, 1.66, 0.06]);
+  var mAg = new THREE.Matrix4().compose(new THREE.Vector3(0, 1.82, 0.06),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0, 0)), new THREE.Vector3(1, 1, 1));
+  MG.part(traverse, new THREE.BoxGeometry(0.86, 0.58, 0.05), mHull, [0, 0, 0.02], null, null, mAg);
+  MG.part(traverse, new THREE.BoxGeometry(0.76, 0.48, 0.09), mHullD, null, null, null, mAg);
   for (var rr = 0; rr < 5; rr++) for (var cc = 0; cc < 7; cc++)
-    ciwsPart(arrayG, new THREE.BoxGeometry(0.072, 0.072, 0.022), mSteel, [-0.27 + cc * 0.09, -0.18 + rr * 0.09, -0.058]);
-  ciwsPart(traverse, new THREE.SphereGeometry(0.145, 18, 14), mRadome, [-0.72, 1.76, 0.28]);
+    MG.part(traverse, new THREE.BoxGeometry(0.072, 0.072, 0.022), mSteel, [-0.27 + cc * 0.09, -0.18 + rr * 0.09, -0.058], null, null, mAg);
+  MG.part(traverse, new THREE.SphereGeometry(0.145, 18, 14), mRadome, [-0.72, 1.76, 0.28]);
   /* 4. 弹箱与供弹 */
-  ciwsPart(traverse, new THREE.BoxGeometry(0.60, 0.80, 1.05), mHullD, [-1.30, 0.50, 0.30]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.64, 0.07, 1.09), mHullL, [-1.30, 0.93, 0.30]);
-  for (i = 0; i < 6; i++) ciwsPart(traverse, new THREE.CylinderGeometry(0.026, 0.026, 0.14, 8), mBrass, [-1.30, 0.99, -0.10 + i * 0.14]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.24, 1.00, 0.30), mHullD, [-1.14, 1.28, 0.06]);
+  MG.part(traverse, new THREE.BoxGeometry(0.60, 0.80, 1.05), mHullD, [-1.30, 0.50, 0.30]);
+  MG.part(traverse, new THREE.BoxGeometry(0.64, 0.07, 1.09), mHullL, [-1.30, 0.93, 0.30]);
+  for (i = 0; i < 6; i++) MG.part(traverse, new THREE.CylinderGeometry(0.026, 0.026, 0.14, 8), mBrass, [-1.30, 0.99, -0.10 + i * 0.14]);
+  MG.part(traverse, new THREE.BoxGeometry(0.24, 1.00, 0.30), mHullD, [-1.14, 1.28, 0.06]);
   /* 5. 前伸炮架 */
-  ciwsPart(traverse, new THREE.BoxGeometry(0.16, 1.00, 0.58), mHullD, [-0.52, 1.02, -1.22]);
-  ciwsPart(traverse, new THREE.BoxGeometry(0.16, 1.00, 0.58), mHullD, [0.52, 1.02, -1.22]);
-  ciwsPart(traverse, new THREE.BoxGeometry(1.20, 0.16, 0.30), mHullD, [0, 0.58, -1.26]);
-  /* 6. 俯仰组（绕 X） */
+  MG.part(traverse, new THREE.BoxGeometry(0.16, 1.00, 0.58), mHullD, [-0.52, 1.02, -1.22]);
+  MG.part(traverse, new THREE.BoxGeometry(0.16, 1.00, 0.58), mHullD, [0.52, 1.02, -1.22]);
+  MG.part(traverse, new THREE.BoxGeometry(1.20, 0.16, 0.30), mHullD, [0, 0.58, -1.26]);
+  /* 6. 俯仰组（绕 X）——2 件 2 材质，合并无收益，保留独立网格 */
   var elevation = new THREE.Group();
   elevation.position.set(0, 1.42, -1.28);
   traverse.add(elevation);
   ciwsPart(elevation, new THREE.CylinderGeometry(0.115, 0.115, 1.06, 18), mSteel, [0, 0, 0], [0, 0, Math.PI / 2]);
   ciwsPart(elevation, new THREE.BoxGeometry(0.46, 0.42, 1.16), mHull, [0, -0.02, 0.46]);
-  /* 7. 转管炮（绕 Z 旋转） */
+  /* 7. 转管炮（绕 Z 旋转）——静态零件按材质合并 */
   var barrelCluster = new THREE.Group();
   elevation.add(barrelCluster);
   var N_BARREL = 7, BARREL_R = 0.168, BARREL_LEN = 2.15, BARREL_Z = -0.80, MUZZLE_Z = BARREL_Z - BARREL_LEN / 2;
-  ciwsPart(barrelCluster, new THREE.CylinderGeometry(0.058, 0.058, 2.44, 12), mSteel, [0, 0, BARREL_Z], [Math.PI / 2, 0, 0]);
+  MG.part(barrelCluster, new THREE.CylinderGeometry(0.058, 0.058, 2.44, 12), mSteel, [0, 0, BARREL_Z], [Math.PI / 2, 0, 0]);
   for (i = 0; i < N_BARREL; i++){
     var ba = i / N_BARREL * Math.PI * 2;
     var bx = Math.cos(ba) * BARREL_R, by = Math.sin(ba) * BARREL_R;
-    ciwsPart(barrelCluster, new THREE.CylinderGeometry(0.054, 0.062, BARREL_LEN, 12), mBarrel, [bx, by, BARREL_Z], [Math.PI / 2, 0, 0]);
-    ciwsPart(barrelCluster, new THREE.CylinderGeometry(0.070, 0.064, 0.14, 12), mSteel, [bx, by, MUZZLE_Z + 0.07], [Math.PI / 2, 0, 0]);
+    MG.part(barrelCluster, new THREE.CylinderGeometry(0.054, 0.062, BARREL_LEN, 12), mBarrel, [bx, by, BARREL_Z], [Math.PI / 2, 0, 0]);
+    MG.part(barrelCluster, new THREE.CylinderGeometry(0.070, 0.064, 0.14, 12), mSteel, [bx, by, MUZZLE_Z + 0.07], [Math.PI / 2, 0, 0]);
   }
-  ciwsPart(barrelCluster, new THREE.TorusGeometry(BARREL_R + 0.012, 0.052, 8, 28), mSteel, [0, 0, -1.42]);
-  ciwsPart(barrelCluster, new THREE.TorusGeometry(BARREL_R + 0.012, 0.052, 8, 28), mSteel, [0, 0, 0.10]);
-  ciwsPart(barrelCluster, new THREE.CylinderGeometry(0.15, 0.15, 0.50, 18), mDark, [0, 0, 0.52], [Math.PI / 2, 0, 0]);
+  MG.part(barrelCluster, new THREE.TorusGeometry(BARREL_R + 0.012, 0.052, 8, 28), mSteel, [0, 0, -1.42]);
+  MG.part(barrelCluster, new THREE.TorusGeometry(BARREL_R + 0.012, 0.052, 8, 28), mSteel, [0, 0, 0.10]);
+  MG.part(barrelCluster, new THREE.CylinderGeometry(0.15, 0.15, 0.50, 18), mDark, [0, 0, 0.52], [Math.PI / 2, 0, 0]);
   /* 8. 炮口焰（隐藏） */
   var flash = new THREE.Group();
   flash.position.set(0, 0, MUZZLE_Z - 0.06);
@@ -10237,6 +9437,7 @@ function buildCIWS(){
   fCone.rotation.x = -Math.PI / 2;
   fCone.position.z = -0.55;
   flash.add(fCone);
+  MG.finish();
   root.scale.setScalar(CIWS_SCALE);
   return { root: root, traverse: traverse, elevation: elevation, barrelCluster: barrelCluster, flash: flash, mats: [fMat, fMat2] };
 }
@@ -10465,13 +9666,6 @@ function updateRoadAnchor(dt){
   if (roadAnchor.obj) roadAnchor.obj.rotation.y = roadAnchor.t * 0.1;
 }
 
-/* ---------------- 高度闸门：统一拦截不合规刷怪 ----------------
-   FAF：交战带 600~4800；recon：低空自动空战带 <5000（高空仅随机事件管理器，绕行见 _evBypass）。 */
-var _evBypass = false;                                 // 随机事件管理器生成时置 true（允许高空编队/UNKNOWN）
-function canSpawnAt(y, mode, type){
-  if (mode === 'faf') return y > 600 && y < 4800;
-  return y > 600 && y < 5000;
-}
 /* ---------------- 侦察模式随机事件管理器（替代高空常规刷怪） ----------------
    同一时间最多 1 个事件；间隔 25~45s；事件实体随回绕平移，不瞬移贴脸。
    A. FAF 三机编队掠过（不攻击） B. UNKNOWN 雪风同款机（吊舱扫描识别） C. 偶发高空 JAM 试探。 */
@@ -10498,7 +9692,6 @@ function spawnReconEvent(){
   var i, e;
   if (r < 0.38){
     /* A. FAF 三机编队掠过：沿固定航线穿过玩家附近空域，不攻击 */
-    _evBypass = true;
     var side = Math.random() < 0.5 ? -1 : 1;
     var a0 = base + side * 0.95, dist = rand(2400, 3400);
     var fy = clamp(player.y + rand(-1400, 400), 6000, 10600);
@@ -10517,13 +9710,11 @@ function spawnReconEvent(){
         reconEv.ents.push(f);
       }
     }
-    _evBypass = false;
     if (radio) radio.push('AWACS 预警机', 'FAF 三机编队穿越本空域（友方，勿误击）', 'info');
     return 'faf_flyby';
   }
   if (r < 0.70){
     /* B. UNKNOWN 雪风同款机：1~2 架，远距离伴随探测，吊舱扫描 2s 识别为 JAM MIMIC */
-    _evBypass = true;
     var nm = Math.random() < 0.5 ? 1 : 2;
     var a1 = base + rand(-1.4, 1.4), d1 = rand(2200, 3200);
     var my = clamp(player.y + rand(-300, 200), 8000, 10600);
@@ -10532,13 +9723,11 @@ function spawnReconEvent(){
       e = spawnMimic(ex, my + rand(-60, 60), ez);
       if (e) reconEv.ents.push(e);
     }
-    _evBypass = false;
     if (radio) radio.push('WSO 武器官', '警告：探测到未知型号机体，IFF 无响应', 'warn');
     addTextP('UNKNOWN 接触 // 扫描识别', 2.2, C.hudAmber);
     return 'unknown_mimic';
   }
   /* C. 偶发高空 JAM：1~2 架从远处进场试探，发射导弹后脱离 */
-  _evBypass = true;
   var nm2 = Math.random() < 0.6 ? 1 : 2;
   var a2 = base + rand(-1.6, 1.6), d2 = rand(2600, 3800);
   for (i = 0; i < nm2; i++){
@@ -10553,7 +9742,6 @@ function spawnReconEvent(){
       reconEv.ents.push(e);
     }
   }
-  _evBypass = false;
   if (radio) radio.push('AWACS 预警机', '高空出现 JAM 截击机，注意雷达', 'warn');
   addTextP('高空 JAM 接近', 1.8, C.hudRed);
   return 'jam_probe';
@@ -10752,8 +9940,7 @@ function updateSpecialJam(dt){
   }
 }
 /* ---------------- 刷兵导演：JAM 1.5~2.5s 进场（≤6）/ FAF 补位（≤6）/ 高价值事件 ---------------- */
-var director = { t: 0, jamCd: 2.0, fafCd: 4.0, eventCd: 40, eventN: 0 };
-var highJamCd = 150;                                   // （已由随机事件管理器接管）
+var director = { t: 0, fafCd: 4.0, eventCd: 40, eventN: 0 };
 function updateDirector(dt){
   director.t += dt;
   if (aiRadioCd > 0) aiRadioCd -= dt;
@@ -10796,7 +9983,7 @@ function updateDirector(dt){
     }
   }
   if (jamN > JAM_MAX + 4){                               // 超编：最旧巡逻机退场回收
-    for (i = 0; i < enemies.length; i++){ ee = enemies[i]; if (ee.alive && ee.ai === 'jam' && ee.state === 'patrol' && !ee.high){ ee.state = 'egress'; ee.stateT = 0; ee.tgt = null; break; } }
+    for (i = 0; i < enemies.length; i++){ ee = enemies[i]; if (ee.alive && ee.ai === 'jam' && ee.state === 'patrol'){ ee.state = 'egress'; ee.stateT = 0; ee.tgt = null; break; } }
   }
   var fafN = 0;
   for (i = 0; i < friendlies.length; i++) if (friendlies[i].alive) fafN++;
@@ -10961,6 +10148,7 @@ function tgtCamToggle(){
     sfx('lock');
   }
 }
+var _mLookS = new THREE.Matrix4(), _qTgtS = new THREE.Quaternion(), _vTgtS = new THREE.Vector3(), _vUpS = new THREE.Vector3(0, 1, 0);   // B15-2：每帧 4 次分配 → 模块级 scratch
 function updateTgtCam(dt){                                 // 相机位置/朝向/FOV（平滑，只动 camera）
   if (!tgtCam.on || !tgtCam.tgt) return false;
   var t = tgtCam.tgt;
@@ -10996,10 +10184,11 @@ function updateTgtCam(dt){                                 // 相机位置/朝�
   }
   var gh = terrainHeightAt(camera.position.x, camera.position.z);
   if (camera.position.y < gh + 15) camera.position.y = gh + 15;
-  /* 朝向：lookAt 四元数 slerp（0.17s 响应，防翻转/瞬跳） */
-  var mLook = new THREE.Matrix4().lookAt(camera.position, new THREE.Vector3(t.x, t.y, t.z), new THREE.Vector3(0, 1, 0));
-  var qTgt = new THREE.Quaternion().setFromRotationMatrix(mLook);
-  camera.quaternion.slerp(qTgt, Math.min(1, dt * 6));
+  /* 朝向：lookAt 四元数 slerp（0.17s 响应，防翻转/瞬跳）——B15-2 scratch */
+  _vTgtS.set(t.x, t.y, t.z);
+  _mLookS.lookAt(camera.position, _vTgtS, _vUpS);
+  _qTgtS.setFromRotationMatrix(_mLookS);
+  camera.quaternion.slerp(_qTgtS, Math.min(1, dt * 6));
   camera.up.set(0, 1, 0);
   if (Math.abs(camera.fov - tgtCam.fov) > 0.01){ camera.fov = tgtCam.fov; camera.updateProjectionMatrix(); }
   skyDome.position.copy(camera.position);
@@ -11032,6 +10221,7 @@ function updateSpecialCam(dt){                           // 拍照/观察相机�
 }
 function screenshotDownload(){                           // 拍照模式：canvas 截图下载（HUD 已隐藏）
   try{
+    renderer.render(scene, camera);                      // 无 preserveDrawingBuffer：同一任务内先渲染再取图，防空白
     var url = renderer.domElement.toDataURL('image/png');
     var a = document.createElement('a');
     a.href = url; a.download = 'inkraid_' + Date.now() + '.png';
@@ -11289,7 +10479,7 @@ function initClouds(){
 }
 
 /* ---------------- 玩法碰撞：撞机 / 女妖部位 ---------------- */
-function collide(){
+function collide(dt){
   var i, e;
   if (player.alive && player.inv <= 0){
     for (i = 0; i < enemies.length; i++){
@@ -11384,6 +10574,9 @@ function drawTacticalHUD(ctx, W, H, D) {
     dim: '#6f9aa8',       // 钢灰青
     amber: '#ffb347',     // 加力/注意
     red: '#ff5a5a',       // 警告/锁定/击毁
+    hudRed: 'rgba(255, 107, 94, 0.95)',    // 同全局调色板 C.hudRed
+    hudAmber: 'rgba(255, 180, 84, 0.95)',  // 同全局调色板 C.hudAmber
+    cyan: '#58d6c2',      // FAF 青（与雷达 FAF 光点/青绿强调同色）
     bg: 'rgba(4,14,20,0.55)',
     grid: 'rgba(88,214,194,0.28)'
   };
@@ -11726,8 +10919,8 @@ function drawTacticalHUD(ctx, W, H, D) {
   label(dlx, dly, 'DATA BUFFER', C.dim);
   segBar(dlx, dly + 5, 120, 8, (D.buffer || 0) / 100, 10, (D.buffer || 0) >= 100 ? C.red : C.teal);
   value(dlx + 126, dly + 13, Math.round(D.buffer || 0) + '%', (D.buffer || 0) >= 100 ? C.red : C.main, 11);
-  var linkCol = D.link === 'uploading' ? C.teal : (D.link === 'slow' ? C.amber : (D.link === 'hold' ? C.dim : C.dim));
-  var linkTxt = D.link === 'uploading' ? 'UPLINK ▲ 上传中' : (D.link === 'slow' ? 'UPLINK ▼ 干扰减速' : (D.link === 'hold' ? 'UPLINK · 等待中继/高空' : 'UPLINK · 空闲'));
+  var linkCol = D.uplink === 'uploading' ? C.teal : (D.uplink === 'slow' ? C.amber : (D.uplink === 'hold' ? C.dim : C.dim));
+  var linkTxt = D.uplink === 'uploading' ? 'UPLINK ▲ 上传中' : (D.uplink === 'slow' ? 'UPLINK ▼ 干扰减速' : (D.uplink === 'hold' ? 'UPLINK · 等待中继/高空' : 'UPLINK · 空闲'));
   label(dlx, dly + 26, linkTxt, linkCol);
   if (D.lost > 0) label(dlx + 150, dly + 26, 'LOST ' + D.lost, C.red);
   /* JAM ADAPT 适应值 */
@@ -11919,13 +11112,36 @@ function drawTacticalHUD(ctx, W, H, D) {
 }
 
 /* ---------------- 战术 HUD 数据装配（只读状态变量，不改逻辑） ---------------- */
+/* B15-4：buildHUDData 对象池——rel() 接触对象与可变子对象模块级复用（按需增长、永不收缩）。
+   drawTacticalHUD 帧内消费（已核对无跨帧引用持有）。 */
+var _relPool = [], _relPoolN = 0;
+var _logPool = [], _logOut = [], _logPoolN = 0;
+var _mslWarnS = { brg: 0, dist: 0 };
+var _lockDS = { dist: 0, type: '', hpFrac: 1, lx: 0, ly: 0, lz: 0 };
+var _podDS = { fov: 0, pitchDeg: 0, scanFrac: 0, scanning: false, tgtDist: 0, tgtAltDiff: 0, tgtType: '--', mimic: null };
+var _tgtCamS = { on: false, type: '', dist: 0, altDiff: 0, relV: 0, hpFrac: 1, scanOk: false };
+function relAlloc(){
+  var o = _relPool[_relPoolN];
+  if (!o){ o = { dx: 0, dz: 0 }; _relPool[_relPoolN] = o; }
+  _relPoolN++;
+  return o;
+}
+function logAlloc(){
+  var o = _logPool[_logPoolN];
+  if (!o){ o = { text: '', warn: false, life: 0 }; _logPool[_logPoolN] = o; }
+  _logPoolN++;
+  return o;
+}
 function buildHUDData(){
+  _relPoolN = 0; _logPoolN = 0; _logOut.length = 0;
   var f = playerForward();
   var yaw = Math.atan2(f.x, f.z);
   var fc = Math.cos(yaw), fs = Math.sin(yaw);
   function rel(e){
     var dx = e.x - player.x, dz = e.z - player.z;
-    return { dx: dz * fs - dx * fc, dz: dx * fs + dz * fc };   // dx>0=右舷, dz>0=前方
+    var o = relAlloc();
+    o.dx = dz * fs - dx * fc; o.dz = dx * fs + dz * fc;   // dx>0=右舷, dz>0=前方
+    return o;
   }
   var fafPts = [], jamPts = [], i;
   for (i = 0; i < friendlies.length; i++) if (friendlies[i].alive) fafPts.push(rel(friendlies[i]));
@@ -11938,8 +11154,8 @@ function buildHUDData(){
   }
   /* JAM 干扰：假目标闪烁（短时随机红点） */
   if (jamGlitch > 0 && Math.sin(gtime * 20) > 0){
-    jamPts.push({ dx: rand(-2600, 2600), dz: rand(-2600, 2600) });
-    jamPts.push({ dx: rand(-2600, 2600), dz: rand(-2600, 2600) });
+    var _gj1 = relAlloc(); _gj1.dx = rand(-2600, 2600); _gj1.dz = rand(-2600, 2600); jamPts.push(_gj1);
+    var _gj2 = relAlloc(); _gj2.dx = rand(-2600, 2600); _gj2.dz = rand(-2600, 2600); jamPts.push(_gj2);
   }
   /* 环境/JAM 干扰：雷达噪点（位置抖动） */
   var noise = envI.interf * 55 + (jamGlitch > 0 ? 40 : 0);
@@ -11963,10 +11179,9 @@ function buildHUDData(){
     }
     if (nm0){
       var fw0 = playerForward();
-      mslWarnData = {
-        brg: Math.atan2(nm0.x - player.x, nm0.z - player.z) - Math.atan2(fw0.x, fw0.z),
-        dist: Math.sqrt(nd0)
-      };
+      _mslWarnS.brg = Math.atan2(nm0.x - player.x, nm0.z - player.z) - Math.atan2(fw0.x, fw0.z);
+      _mslWarnS.dist = Math.sqrt(nd0);
+      mslWarnData = _mslWarnS;
     }
   }
   else if (mslTarget && lockT >= 0.5 && mslTarget.alive) warn = 'lock';
@@ -11976,15 +11191,14 @@ function buildHUDData(){
     var ldx = mslTarget.x - player.x, ldy = mslTarget.y - player.y, ldz = mslTarget.z - player.z;
     var lkDist = Math.sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
     var leadT = lkDist / 900;                              // 机炮提前量：目标位置 + 目标速度 × 飞行时间
-    lockData = {
-      dist: lkDist,
-      type: mslTarget.kind ? ((mslTarget.faction === 'JAM' ? 'JAM ' : 'FAF ') + (FAC_KIND_NAME[mslTarget.kind] || '设施'))
-        : (mslTarget.hostile ? 'MSL' : (mslTarget.type === 'banshee' ? 'BANSHEE' : (mslTarget.ai === 'jam' ? 'JAM' : 'FAF'))),
-      hpFrac: mslTarget.maxHp ? clamp(mslTarget.hp / mslTarget.maxHp, 0, 1) : 1,
-      lx: mslTarget.x + (mslTarget.vx || 0) * leadT,
-      ly: mslTarget.y + (mslTarget.vy || 0) * leadT,
-      lz: mslTarget.z + (mslTarget.vz || 0) * leadT
-    };
+    _lockDS.dist = lkDist;
+    _lockDS.type = mslTarget.kind ? ((mslTarget.faction === 'JAM' ? 'JAM ' : 'FAF ') + (FAC_KIND_NAME[mslTarget.kind] || '设施'))
+      : (mslTarget.hostile ? 'MSL' : (mslTarget.type === 'banshee' ? 'BANSHEE' : (mslTarget.ai === 'jam' ? 'JAM' : 'FAF')));
+    _lockDS.hpFrac = mslTarget.maxHp ? clamp(mslTarget.hp / mslTarget.maxHp, 0, 1) : 1;
+    _lockDS.lx = mslTarget.x + (mslTarget.vx || 0) * leadT;
+    _lockDS.ly = mslTarget.y + (mslTarget.vy || 0) * leadT;
+    _lockDS.lz = mslTarget.z + (mslTarget.vz || 0) * leadT;
+    lockData = _lockDS;
   }
   var podData = null;
   if (pod.on){
@@ -11996,18 +11210,21 @@ function buildHUDData(){
       tgtAltDiff = Math.round(st.y - player.y);
       tgtType = scanLabel(st.type);
     }
-    podData = {
-      fov: pod.fov,
-      pitchDeg: Math.round(-pod.pitch * 180 / Math.PI),
-      scanFrac: player.scanT > 0 ? clamp(player.scanT / SCAN_TIME, 0, 1) : (player.scanTarget ? 1 : 0),
-      scanning: player.scanT > 0,
-      tgtDist: tgtDist, tgtAltDiff: tgtAltDiff, tgtType: tgtType, mimic: player.mimicState || null
-    };
+    _podDS.fov = pod.fov;
+    _podDS.pitchDeg = Math.round(-pod.pitch * 180 / Math.PI);
+    _podDS.scanFrac = player.scanT > 0 ? clamp(player.scanT / SCAN_TIME, 0, 1) : (player.scanTarget ? 1 : 0);
+    _podDS.scanning = player.scanT > 0;
+    _podDS.tgtDist = tgtDist; _podDS.tgtAltDiff = tgtAltDiff; _podDS.tgtType = tgtType; _podDS.mimic = player.mimicState || null;
+    podData = _podDS;
   }
-  var log = [];
+  var log = _logOut;
   for (i = texts.length - 1; i >= 0 && log.length < 3; i--){
     if (texts[i].x !== undefined) continue;
-    log.push({ text: texts[i].str, warn: texts[i].color === C.hudRed || texts[i].color === C.hudAmber, life: clamp(texts[i].life, 0, 1) });
+    var _lo = logAlloc();
+    _lo.text = texts[i].str;
+    _lo.warn = texts[i].color === C.hudRed || texts[i].color === C.hudAmber;
+    _lo.life = clamp(texts[i].life, 0, 1);
+    log.push(_lo);
   }
   var headingDeg = ((360 - yaw * 180 / Math.PI) % 360 + 360) % 360;
   var pf = playerForward();                             // 雷达本机箭头方向（与机头同向）
@@ -12039,18 +11256,22 @@ function buildHUDData(){
     lock: lockData, pod: podData, log: log,
     engOff: !!(player._grounded && !player._engOn),
     tgtCam: (function(){
-      if (!(tgtCam.on && tgtCam.tgt && tgtCam.tgt.alive)) return { on: false };
+      if (!(tgtCam.on && tgtCam.tgt && tgtCam.tgt.alive)){ _tgtCamS.on = false; return _tgtCamS; }
       var tcT = tgtCam.tgt;
       var tcDx = tcT.x - player.x, tcDy = tcT.y - player.y, tcDz = tcT.z - player.z;
       var tcDist = Math.sqrt(tcDx * tcDx + tcDy * tcDy + tcDz * tcDz) || 1;
       var tcRvx = (tcT.vx || 0) - player.vx, tcRvy = (tcT.vy || 0) - player.vy, tcRvz = (tcT.vz || 0) - player.vz;
-      return { on: true, type: tgtCamTypeLabel(tcT), dist: tcDist, altDiff: Math.round(tcT.y - player.y),
-        relV: Math.round(Math.sqrt(tcRvx * tcRvx + tcRvy * tcRvy + tcRvz * tcRvz) * 3.6),
-        hpFrac: tcT.maxHp ? clamp(tcT.hp / tcT.maxHp, 0, 1) : (tcT.hp !== undefined ? clamp(tcT.hp / 100, 0, 1) : 1),
-        scanOk: tcDist <= 12000 };
+      _tgtCamS.on = true;
+      _tgtCamS.type = tgtCamTypeLabel(tcT);
+      _tgtCamS.dist = tcDist;
+      _tgtCamS.altDiff = Math.round(tcT.y - player.y);
+      _tgtCamS.relV = Math.round(Math.sqrt(tcRvx * tcRvx + tcRvy * tcRvy + tcRvz * tcRvz) * 3.6);
+      _tgtCamS.hpFrac = tcT.maxHp ? clamp(tcT.hp / tcT.maxHp, 0, 1) : (tcT.hp !== undefined ? clamp(tcT.hp / 100, 0, 1) : 1);
+      _tgtCamS.scanOk = tcDist <= 12000;
+      return _tgtCamS;
     })(),
     yuki: { active: yuki.active, mode: yuki.mode, blend: yuki.blend },
-    buffer: clamp(dataBuf, 0, 100), lost: dataLost, link: upState,
+    buffer: clamp(dataBuf, 0, 100), lost: dataLost, uplink: upState,
     adapt: jamAdapt, glitch: jamGlitch, interf: envI.interf, emp: envI.emp,
     relay: { dist: relay.dist, bearing: relay.bearing },
     aiDbg: aiDebug,
@@ -12170,8 +11391,7 @@ function drawHUD(dt){
   }
   /* 无线电对话层（底部偏中，不挡准星/雷达） */
   if (typeof radio !== 'undefined' && radio){
-    radio.update(dt);
-    radio.draw(ctx, W, H);
+    radio.draw(ctx, W, H);                              // 队列推进已移入 update()（HUD 隐藏时无线电不再冻结）
   }  /* 女妖血条 */
   if (bansheeRef && bansheeRef.alive){
     var bw = Math.min(380, W * 0.4), bx = cx - bw / 2, by = 44;
@@ -12231,9 +11451,28 @@ function resetGame(){
   bgBanshee = null;
   bansheeRef = null; bossRef = null; mslTarget = null; lockT = 0;
   player.scanTarget = null; player.scanT = 0; player.scanDone = 0;
-  director.t = 0; director.jamCd = 2.0; director.fafCd = 3.0; director.eventCd = 40; director.eventN = 0;
+  director.t = 0; director.fafCd = 3.0; director.eventCd = 40; director.eventN = 0;
   jamSpawnCd = 0;
-  highJamCd = rand(120, 180);
+  /* 跨局状态清理：以下均在 RETRY/切模式路径验证为泄漏（startGame 已重初始化的
+     score/player 位置血量/tgtCam/missionT 等不重复）。计时器类 harmless 项
+     （jamInterfCd/fakeEchoCd/upGain/player.flareN）保留。 */
+  dataBuf = 0; dataLost = 0; upState = 'idle'; upT = 0;
+  jamAdapt = 0; jamLvl = 0; jamInterf = 0; jamGlitch = 0;
+  wingCmd.mode = 'follow'; wingCmd.tgt = null; manualLockTgt = null;
+  pod.on = false; pod.cam = false; FL.assist = false;
+  yuki.active = false; yuki.t = 0; yuki.dur = 0; yuki.cool = 0; yuki.blend = 0; yuki.mode = ''; yuki.msl = null;
+  autorun.on = false; autorun.authority = 'YUKIKAZE'; autorun.state = 'PATROL_HIGH'; autorun.stateT = 0; autorun.t = 0;
+  autorun.overrideT = 0; autorun.blend = 0; autorun.stickT = 0;
+  autorun.threat = null; autorun.threatD = 1e18; autorun.scanTgt = null; autorun.scanD = 1e18;
+  autorun.gcas = 0; autorun.gcasT = 0; autorun.swim = ''; autorun.swimT = 0; autorun.maneuver = '';
+  autorun.flareT = 0; autorun.radioT = 0;
+  fakeEchoes.length = 0;
+  link.state = 'BUFFER'; link.sig = 0; link.relayT = 0; link.lostT = 0; link.okT = 0; link.node = '';
+  link.jammed = false; link.penalty = 0; lastLinkState = 'BUFFER';
+  relay.dist = 0; relay.bearing = 0; relay.siegeCd = 55;
+  envI.interf = 0; envI.roadDist = 99999; envI.emp = 0; envI.empCd = 50;
+  player.ab = false; player.brake = false; rescueT = 0;
+  photoCam.on = false; obsCam.on = false; restoreCam(); hudVisible = gameOpts.hud;
 }
 function startGame(banshee){
   spawnAwacs(); spawnB4();
@@ -12295,6 +11534,7 @@ function endGame(success, reason){
 }
 function toMenu(){
   fafRestore();                                          // 从 FAF 暂停退出：先还原 recon 相机/雾/模型，防串状态
+  MODE = 'title';                                        // 复位模式：FAF→MENU 后标题键位分流与 Enter/Space 键盘重启恢复（输入审计 S4/B5）
   state = 'menu';
   syncState();
   setScreen('start');
@@ -12319,7 +11559,10 @@ function spawnTutTarget(){                              // 教学慢速靶机（
 }
 var g_spawnTutTarget = spawnTutTarget;
 function togglePause(){
-  if (state === 'playing'){ state = 'paused'; syncState(); setScreen('pause'); setMasterVol(gameOpts.vol * 0.25, 0.3); }
+  if (state === 'playing'){
+    state = 'paused'; syncState(); setScreen('pause'); setMasterVol(gameOpts.vol * 0.25, 0.3);
+    if (document.pointerLockElement){ try{ document.exitPointerLock(); }catch(e2){} }   // 暂停页按钮需要可见指针（不依赖浏览器 Esc 解锁时序）
+  }
   else if (state === 'paused'){ state = 'playing'; syncState(); hideOverlay(); setMasterVol(gameOpts.vol, 0.3); }
 }
 
@@ -12389,7 +11632,7 @@ stage.addEventListener('pointerdown', function(e){
   if (e.clientX - rect.left < rect.width * 0.45 && joy.id === null){
     joy.id = e.pointerId; joy.bx = e.clientX; joy.by = e.clientY; joy.dx = 0; joy.dy = 0;
   } else {
-    fireHeld = true;
+    fireTouchIds[e.pointerId] = 1; fireHeld = true;
   }
   try{ stage.setPointerCapture(e.pointerId); }catch(err){}
 });
@@ -12401,10 +11644,16 @@ stage.addEventListener('pointermove', function(e){
 });
 function endDrag(e){
   if (e && e.pointerId === joy.id){ joy.id = null; joy.dx = 0; joy.dy = 0; }
-  if (!e || e.pointerType !== 'mouse'){ fireHeld = false; return; }
+  if (!e){ fireTouchIds = {}; fireHeld = false; return; }
+  if (e.pointerType !== 'mouse'){
+    /* 触屏：仅移除抬起的 pointerId；仍有手指在开火区则保持开火 */
+    delete fireTouchIds[e.pointerId];
+    fireHeld = Object.keys(fireTouchIds).length > 0;
+    return;
+  }
   /* 指针锁定中：pointerleave/pointercancel 可能随锁定误触发，不松开左键（pointerup 仍正常清） */
   if (e.type !== 'pointerup' && plLocked) return;
-  if (e.button === 0) fireHeld = false;
+  if (e.button === 0) fireHeld = Object.keys(fireTouchIds).length > 0;   // 鼠标松开：触屏手指仍按着则保持
   if (e.button === 2) fafZoomHeld = false;   // 开镜松开
 }
 stage.addEventListener('pointerup', endDrag);
@@ -12418,6 +11667,7 @@ stage.addEventListener('wheel', function(e){
 /* ---------------- 主循环 ---------------- */
 var perfLevel = 0, fpsAvg = 60;
 var last = performance.now();
+var frameErrSeen = Object.create(null);                 // 主循环错误边界：同签名错误只报一次
 function update(dt){
   gtime += dt;
   skyMat.uniforms.uTime.value = gtime;
@@ -12451,7 +11701,7 @@ function update(dt){
       updateMissiles(dt);
       updateAnomalies(dt);
       updateRoadAnchor(dt);
-      collide();
+      collide(dt);
       updateFx(dt);
       updateTerrainGuard(dt);
       updateFacilities(dt);                             // 地面设施（雷达/干扰/SAM）
@@ -12463,12 +11713,14 @@ function update(dt){
       missionT -= dt;
       if (missionT <= 0){ missionT = 0; endGame(false, 'timeout'); }
     }
+    if (radio) radio.update(dt);                         // 无线电队列推进与 HUD 显隐解耦
     if (gameoverTimer > 0){
       gameoverTimer -= dt;
       if (gameoverTimer <= 0) endGame(false);
     }
   } else if (state === 'over'){
     updateFx(dt);
+    if (radio) radio.update(dt);
   } else {
     altWarn = false; lowT = 0;
   }
@@ -12491,7 +11743,6 @@ var MAX_ROLL_RATE = 2.9, MAX_PITCH_RATE = 1.15;   // 满杆角速度（rad/s）�
 var STICK_HOLD_T = 0.15, STICK_DECAY_TAU = 0.11;  // 停杆保持 0.15s 后 ~0.35s 内柔和回零（τ=0.11）
 var STICK_SMOOTH_K = 22;                          // 杆量输出轻平滑（防抖，不弱响应）
 var FAF_FOG_NEAR = 6000, FAF_FOG_FAR = 48000, RECON_FOG_NEAR = 12000, RECON_FOG_FAR = 65000;   // 线性雾（同色 0x103f34）：v4 大地形 30~50km 远山融雾
-var FAF_ALT = { warn: 160 };                       // 高度自由：仅保留地形相对低空预警阈值
 var faf = null;                                   // FAF 运行态（退出置 null）
 var fafPlayerObj = null, fafPlayerJet = null;
 var fafZoomHeld = false;
@@ -12589,7 +11840,7 @@ function fafEnter(){
 function fafRestore(){
   if (!faf) return;
   faf = null;
-  camera.near = 1; camera.far = 110000; camera.fov = CAM.fov; camera.updateProjectionMatrix();
+  camera.near = 1; camera.far = 60000; camera.fov = CAM.fov; camera.updateProjectionMatrix();   // 与构造值一致（相机 far=60000）
   scene.fog.near = RECON_FOG_NEAR; scene.fog.far = RECON_FOG_FAR;   // v4：12000~65000
   playerObj.visible = true;
   if (fafPlayerObj) fafPlayerObj.visible = false;
@@ -12624,16 +11875,6 @@ function setMode(mode, banshee){
     startGame(!!banshee);
     printModeDebug('recon');
   }
-}
-
-function exitToTitle(){
-  fafRestore();
-  state = 'menu';
-  MODE = 'title';
-  document.body.setAttribute('data-state', 'menu');
-  setScreen('start');
-  syncState();
-  try { stage.blur(); }catch(err){}
 }
 
 /* ---------- 验收调试输出 ---------- */
@@ -12888,7 +12129,7 @@ function updateFafWorld(dt){
   updateAwacs(dt);
   updateBullets(dt);
   updateMissiles(dt);
-  collide();
+  collide(dt);
   updateFx(dt);
   syncFafPlayerModel(dt);
   updateFacilities(dt);                                 // 地面设施（雷达/干扰/SAM）
@@ -12907,12 +12148,23 @@ function frame(now){
     fpsAvg = fpsAvg * 0.95 + (1 / dtRaw) * 0.05;
     perfLevel = fpsAvg < 34 ? 2 : (fpsAvg < 48 ? 1 : 0);
   }
-  /* 单引擎单循环：MODE 分支只在 update() 内部路由，渲染永远走共享 scene/camera */
-  update(dt);
-  updateCamera(dt);
-  syncScene(dt);
-  renderer.render(scene, camera);
-  if (hudVisible) drawHUD(Math.max(dt, 0.001));        // H / 选项：隐显 HUD（拍照模式）
+  /* 单引擎单循环：MODE 分支只在 update() 内部路由，渲染永远走共享 scene/camera。
+     错误边界：子系统抛错不终止主循环（rAF 已在上方重新挂起），下一帧照常渲染；
+     同签名错误仅 console.error 一次 + 屏幕一行提示。 */
+  try{
+    update(dt);
+    updateCamera(dt);
+    syncScene(dt);
+    renderer.render(scene, camera);
+    if (hudVisible) drawHUD(Math.max(dt, 0.001));        // H / 选项：隐显 HUD（拍照模式）
+  }catch(err){
+    var sig = (err && err.message) ? err.message : String(err);
+    if (!frameErrSeen.hasOwnProperty(sig)){
+      frameErrSeen[sig] = 1;
+      console.error('[frame] ' + sig, err);
+      try{ addTextP('帧异常：' + sig.slice(0, 60), 2.5, C.hudRed); }catch(e2){}
+    }
+  }
 }
 
 /* ---------------- 界面按钮 ---------------- */
@@ -12945,15 +12197,18 @@ btnWide.addEventListener('click', function(){ landscape = !landscape; applyMode(
 /* ---------------- 选项 UI（标题页）：灵敏度/音量/难度/HUD，保存 localStorage ---------------- */
 (function(){
   var s = document.getElementById('optSens'), v = document.getElementById('optVol'),
-      d = document.getElementById('optDiff'), hd = document.getElementById('optHud');
+      d = document.getElementById('optDiff'), hd = document.getElementById('optHud'),
+      iv = document.getElementById('optInv');
   if (!s) return;
   s.value = gameOpts.sens; v.value = gameOpts.vol; d.value = gameOpts.diff; hd.checked = gameOpts.hud;
+  if (iv) iv.checked = gameOpts.invertY;
   document.getElementById('optSensV').textContent = gameOpts.sens.toFixed(1);
   document.getElementById('optVolV').textContent = gameOpts.vol.toFixed(2);
   s.addEventListener('input', function(){ gameOpts.sens = parseFloat(s.value); document.getElementById('optSensV').textContent = gameOpts.sens.toFixed(1); saveOpts(); });
   v.addEventListener('input', function(){ gameOpts.vol = parseFloat(v.value); document.getElementById('optVolV').textContent = gameOpts.vol.toFixed(2); setMasterVol(muted ? 0 : gameOpts.vol, 0.15); saveOpts(); });
   d.addEventListener('change', function(){ gameOpts.diff = d.value; saveOpts(); });
   hd.addEventListener('change', function(){ gameOpts.hud = hd.checked; hudVisible = gameOpts.hud; saveOpts(); });
+  if (iv) iv.addEventListener('change', function(){ gameOpts.invertY = iv.checked; saveOpts(); });
 })();
 function setScreen(name){
   document.getElementById('overlay').classList.add('show');
@@ -13083,215 +12338,3 @@ window.addEventListener('beforeunload', disposeAll);
 </script>
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -1,0 +1,403 @@
+{
+ "meta": {
+  "snapshots": [
+   "empty",
+   "five",
+   "jam"
+  ],
+  "lcg_seed_jam": 1374496513,
+  "note": "jam snapshot draws glitch+noise from seeded LCG; replay tests replicate the LCG"
+ },
+ "snapshots": {
+  "empty": {
+   "mode": "chase",
+   "hp": 1,
+   "hpNum": 100,
+   "shd": 1,
+   "shdNum": 50,
+   "spd": 320,
+   "alt": 10000,
+   "ab": false,
+   "g": 1.2,
+   "zoom": false,
+   "freelook": false,
+   "gunHeat": 0.3,
+   "gunHot": false,
+   "msl": 6,
+   "mslMax": 12,
+   "mslReady": 1,
+   "flares": 128,
+   "flaresMax": 128,
+   "flareCd": 0,
+   "flareCdMax": 0.3,
+   "missionT": 300,
+   "data": 0,
+   "scanDone": 0,
+   "scanTotal": 12,
+   "warn": "none",
+   "mslWarn": null,
+   "heading": 180,
+   "radar": {
+    "faf": [],
+    "jam": [],
+    "boss": null,
+    "tgt": null,
+    "fafN": 0,
+    "jamN": 0,
+    "altDiff": 9250,
+    "yaw": 3.141592653589793,
+    "jamming": false,
+    "banZone": null,
+    "facs": [],
+    "fakes": []
+   },
+   "ewNear": false,
+   "mask": {
+    "agl": 8739.764926305408,
+    "mask": 0
+   },
+   "wing": {
+    "mode": "follow",
+    "name": "跟随编队",
+    "tgt": null
+   },
+   "shots": 0,
+   "hits": 0,
+   "kills": 0,
+   "lock": null,
+   "pod": null,
+   "log": [],
+   "engOff": false,
+   "tgtCam": {
+    "on": false
+   },
+   "yuki": {
+    "active": false,
+    "mode": "",
+    "blend": 0
+   },
+   "buffer": 0,
+   "lost": 0,
+   "link": {
+    "state": "BUFFER",
+    "sig": 0,
+    "node": "",
+    "dB4": 0,
+    "dAwacs": 0,
+    "lostT": 0,
+    "jammed": false,
+    "b4Active": false
+   },
+   "adapt": 0,
+   "glitch": 0,
+   "interf": 0,
+   "emp": 0,
+   "relay": {
+    "dist": 0,
+    "bearing": 0
+   },
+   "aiDbg": 0,
+   "autorun": {
+    "on": false,
+    "state": "PATROL_HIGH",
+    "authority": "PLAYER",
+    "maneuver": ""
+   },
+   "mimic": null
+  },
+  "five": {
+   "mode": "chase",
+   "hp": 1,
+   "hpNum": 100,
+   "shd": 1,
+   "shdNum": 50,
+   "spd": 320,
+   "alt": 10000,
+   "ab": false,
+   "g": 1.2,
+   "zoom": false,
+   "freelook": false,
+   "gunHeat": 0.3,
+   "gunHot": false,
+   "msl": 6,
+   "mslMax": 12,
+   "mslReady": 1,
+   "flares": 128,
+   "flaresMax": 128,
+   "flareCd": 0,
+   "flareCdMax": 0.3,
+   "missionT": 300,
+   "data": 1500,
+   "scanDone": 0,
+   "scanTotal": 12,
+   "warn": "missile",
+   "mslWarn": {
+    "brg": 0,
+    "dist": 2507.9872407968905
+   },
+   "heading": 180,
+   "radar": {
+    "faf": [
+     {
+      "dx": 499.99999999999983,
+      "dz": 1500
+     },
+     {
+      "dx": -800,
+      "dz": -300.0000000000001
+     }
+    ],
+    "jam": [
+     {
+      "dx": -3.6739403974420595e-13,
+      "dz": 3000
+     },
+     {
+      "dx": 1999.9999999999995,
+      "dz": 4000.0000000000005
+     },
+     {
+      "dx": 1999.9999999999995,
+      "dz": 4000.0000000000005
+     },
+     {
+      "dx": -3000.0000000000005,
+      "dz": 1999.9999999999995
+     }
+    ],
+    "boss": null,
+    "tgt": {
+     "dx": -3.6739403974420595e-13,
+     "dz": 3000
+    },
+    "fafN": 2,
+    "jamN": 3,
+    "altDiff": 9250,
+    "yaw": 3.141592653589793,
+    "jamming": false,
+    "banZone": null,
+    "facs": [],
+    "fakes": []
+   },
+   "ewNear": false,
+   "mask": {
+    "agl": 8739.764926305408,
+    "mask": 0
+   },
+   "wing": {
+    "mode": "focus",
+    "name": "集火当前锁定",
+    "tgt": "delta"
+   },
+   "shots": 40,
+   "hits": 12,
+   "kills": 3,
+   "lock": {
+    "dist": 3000,
+    "type": "JAM",
+    "hpFrac": 0.5,
+    "lx": 0,
+    "ly": 10000,
+    "lz": -3666.666666666667
+   },
+   "pod": {
+    "fov": 30,
+    "pitchDeg": 57,
+    "scanFrac": 0.5,
+    "scanning": true,
+    "tgtDist": 2238.302928559939,
+    "tgtAltDiff": -1000,
+    "tgtType": "目标",
+    "mimic": null
+   },
+   "log": [
+    {
+     "text": "screen chat",
+     "warn": false,
+     "life": 1
+    },
+    {
+     "text": "screen expired",
+     "warn": false,
+     "life": 0
+    },
+    {
+     "text": "screen amber",
+     "warn": true,
+     "life": 0.7
+    }
+   ],
+   "engOff": false,
+   "tgtCam": {
+    "on": true,
+    "type": "JAM",
+    "dist": 3000,
+    "altDiff": 0,
+    "relV": 288,
+    "hpFrac": 0.5,
+    "scanOk": true
+   },
+   "yuki": {
+    "active": true,
+    "mode": "SCAN_POD",
+    "blend": 0.5
+   },
+   "buffer": 62.5,
+   "lost": 0,
+   "link": {
+    "state": "LINK",
+    "sig": 0.7,
+    "node": "AWACS",
+    "dB4": 3,
+    "dAwacs": 12000,
+    "lostT": 0,
+    "jammed": false,
+    "b4Active": false
+   },
+   "adapt": 0,
+   "glitch": 0,
+   "interf": 0,
+   "emp": 0,
+   "relay": {
+    "dist": 0,
+    "bearing": 0
+   },
+   "aiDbg": 0,
+   "autorun": {
+    "on": false,
+    "state": "PATROL_HIGH",
+    "authority": "PLAYER",
+    "maneuver": ""
+   },
+   "mimic": null
+  },
+  "jam": {
+   "mode": "chase",
+   "hp": 1,
+   "hpNum": 100,
+   "shd": 1,
+   "shdNum": 50,
+   "spd": 320,
+   "alt": 10000,
+   "ab": false,
+   "g": 1.2,
+   "zoom": false,
+   "freelook": false,
+   "gunHeat": 0.3,
+   "gunHot": false,
+   "msl": 6,
+   "mslMax": 12,
+   "mslReady": 1,
+   "flares": 128,
+   "flaresMax": 128,
+   "flareCd": 0,
+   "flareCdMax": 0.3,
+   "missionT": 300,
+   "data": 0,
+   "scanDone": 0,
+   "scanTotal": 12,
+   "warn": "alt",
+   "mslWarn": null,
+   "heading": 180,
+   "radar": {
+    "faf": [],
+    "jam": [
+     {
+      "dx": 1529.4315392151473,
+      "dz": 2454.681269718567
+     },
+     {
+      "dx": -1542.6525260810743,
+      "dz": 2565.894076585537
+     },
+     {
+      "dx": -1500.3022829862314,
+      "dz": 2519.281519931974
+     },
+     {
+      "dx": 991.7861366295256,
+      "dz": -1551.5041038219351
+     },
+     {
+      "dx": 396.008428549394,
+      "dz": 143.953815192217
+     }
+    ],
+    "boss": null,
+    "tgt": null,
+    "fafN": 0,
+    "jamN": 2,
+    "altDiff": 9250,
+    "yaw": 3.141592653589793,
+    "jamming": false,
+    "banZone": null,
+    "facs": [],
+    "fakes": [
+     {
+      "x": 800,
+      "z": -1200
+     }
+    ]
+   },
+   "ewNear": false,
+   "mask": {
+    "agl": 8739.764926305408,
+    "mask": 0
+   },
+   "wing": {
+    "mode": "follow",
+    "name": "跟随编队",
+    "tgt": null
+   },
+   "shots": 0,
+   "hits": 0,
+   "kills": 0,
+   "lock": null,
+   "pod": null,
+   "log": [
+    {
+     "text": "jam warn",
+     "warn": true,
+     "life": 0.5
+    }
+   ],
+   "engOff": false,
+   "tgtCam": {
+    "on": false
+   },
+   "yuki": {
+    "active": false,
+    "mode": "",
+    "blend": 0
+   },
+   "buffer": 0,
+   "lost": 0,
+   "link": {
+    "state": "BUFFER",
+    "sig": 0,
+    "node": "",
+    "dB4": 0,
+    "dAwacs": 0,
+    "lostT": 0,
+    "jammed": false,
+    "b4Active": false
+   },
+   "adapt": 40,
+   "glitch": 1,
+   "interf": 0.5,
+   "emp": 0,
+   "relay": {
+    "dist": 0,
+    "bearing": 0
+   },
+   "aiDbg": 0,
+   "autorun": {
+    "on": false,
+    "state": "PATROL_HIGH",
+    "authority": "PLAYER",
+    "maneuver": ""
+   },
+   "mimic": null
+  }
+ }
+}

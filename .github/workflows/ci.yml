@@ -1,0 +1,82 @@
+name: CI
+
+# 零依赖哲学: 工作流不跑 npm install, 直接 node tools/*.js
+on:
+  push:
+    branches: [loop]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # 必需信号: 结构校验 (语法 / 零外部请求 / three r128 钉死 / LF)
+  structural:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 结构校验 (tools/check.js)
+        run: node tools/check.js
+
+  # 实验性: 无头冒烟测试 (linux 首跑, 暂不阻塞)
+  smoke:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 无头冒烟测试 (tools/smoke.js)
+        run: node tools/smoke.js
+
+  # 输入探针: 硬性门禁 (修复批 caebb9d 后 S0-S6 全绿)
+  input:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 输入探针 (tools/input-probe.js)
+        run: node tools/input-probe.js
+
+  # Godot 无头测试门（移植线）: 硬性门禁 — 循环跑全部 *_test.gd 套件
+  godot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下载 Godot 4.8-stable linux x86_64 并 sha512 校验
+        run: |
+          curl -sL https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip -o Godot_v4.8-stable_linux.x86_64.zip
+          curl -sL https://github.com/godotengine/godot/releases/download/4.8-stable/SHA512-SUMS.txt -o SHA512-SUMS.txt
+          grep -F "Godot_v4.8-stable_linux.x86_64.zip" SHA512-SUMS.txt | sha512sum -c -
+          unzip -q Godot_v4.8-stable_linux.x86_64.zip
+          chmod +x Godot_v4.8-stable_linux.x86_64
+          ./Godot_v4.8-stable_linux.x86_64 --version
+      - name: 项目导入（构建 .godot 全局类缓存；缺失会使 class_name 类型解析失败）
+        run: ./Godot_v4.8-stable_linux.x86_64 --headless --path godot --import
+      - name: 全部测试套件并行循环 (godot/tests/*_test.gd, N=4, 单套件上限 240s)
+        # 并行隔离：每实例独立 XDG_DATA_HOME（Linux userdir；Godot 4.8 无 --userdir 旗标，
+        # userdir 走 XDG）；项目 .godot 导入缓存为只读共享（--import 步骤先行构建，
+        # 本地 N=4 三轮实证无 stomp）。ubuntu-latest = 4 核 → N=4。
+        # 失败语义不变：任一套件非零 → 作业失败；每套件 SUITE <name> rc= duration= 摘要行。
+        run: |
+          rm -f /tmp/par_failed.txt
+          ls godot/tests/*_test.gd | xargs -P 4 -I{} bash -c '
+            f="{}"; t=$(basename "$f" .gd)
+            export XDG_DATA_HOME="/tmp/gud-$t"
+            mkdir -p "$XDG_DATA_HOME"
+            s=$(date +%s)
+            timeout 240 ./Godot_v4.8-stable_linux.x86_64 --headless --path godot -s "tests/$t.gd" > "/tmp/$t.log" 2>&1 && rc=0 || rc=$?
+            d=$(( $(date +%s) - s ))
+            echo "SUITE $t rc=$rc duration=${d}s"
+            if [ "$rc" -ne 0 ]; then tail -30 "/tmp/$t.log"; echo "$t" >> /tmp/par_failed.txt; fi
+          '
+          if [ -s /tmp/par_failed.txt ]; then
+            echo "FAILED suites:"
+            cat /tmp/par_failed.txt
+            exit 1
+          fi

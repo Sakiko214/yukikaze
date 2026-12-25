@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- 程序化生成图标：霜刃/雪风——六出雪花 + 刃形核心，游戏调色板（深底/冰蓝/霜白） -->
+  <rect width="128" height="128" rx="18" fill="#0d1417"/>
+  <g stroke="#7fd4e8" stroke-width="6" stroke-linecap="round" fill="none">
+    <path d="M64 16 V112"/>
+    <path d="M22 40 L106 88"/>
+    <path d="M106 40 L22 88"/>
+  </g>
+  <g stroke="#e8f6fa" stroke-width="4" stroke-linecap="round" fill="none">
+    <path d="M64 30 L52 42 M64 30 L76 42"/>
+    <path d="M64 98 L52 86 M64 98 L76 86"/>
+    <path d="M34 47 L36 62 M34 47 L48 44"/>
+    <path d="M94 47 L92 62 M94 47 L80 44"/>
+    <path d="M34 81 L36 66 M34 81 L48 84"/>
+    <path d="M94 81 L92 66 M94 81 L80 84"/>
+  </g>
+  <path d="M64 44 L74 64 L64 84 L54 64 Z" fill="#bff0ff"/>
+</svg>
