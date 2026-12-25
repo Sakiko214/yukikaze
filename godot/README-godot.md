@@ -2221,3 +2221,20 @@ T32 捕获（未修 FAIL 0->0）。
 combinatorial_probe_test（yuki-audit 在途组合有效性测试：我方改动 stash 前后
 均红（9 vs 2 FAIL，非确定性在途态），非本轮回归）；--quit exit 0；--import
 零告警。
+
+## UX 流程缝 capstone（W-flow-seam；接 W-title-routing 727a12d）
+- **逐缝核查**（LIVE 合成事件）：(1) TITLE→MODE 有效（按钮 → mode_start → _on_mode_start）；
+  (2) GAME→PAUSE 有效（Esc → PauseLayer 显 + mf state paused + _gtime 冻结 + 模拟冻结：
+  暂停中按住 Space 不出弹）；(3) PAUSE→RESUME 有效（继续 → 层隐 + playing + 时钟恢复 + 机炮响应）；
+  (4) PAUSE→MAIN MENU **缝裂**：`reload_current_scene` 报 "current_scene is null"——
+  current_scene 仅引擎启动 main.tscn 时设置，嵌入/测试上下文（root.add_child）为 null →
+  主菜单按钮在嵌入上下文不重载（真机启动流正常但缝依赖引擎隐式状态）；
+  (5) RESTART FRESHNESS **缝裂**：InputBus 为 autoload，reload 后存活——held/just 残留跨轮泄漏
+  （W 按住不释放重载后新轮仍见 move_pitch_up held）；
+  (6) CROSS-MODE：修复后 faf 新鲜（bus FAF 模式、时钟归零、pod off）、faf→menu→recon 亦新鲜。
+- **修复**（main._ready，幂等/安全）：① `get_tree().current_scene = self`（真机启动流幂等赋值；
+  嵌入上下文使 reload_current_scene 可用）；② `bus.clear_all_state()`（清上一轮 held/just；
+  press_counts 为度量按 bus 契约不清）。
+- **测试**：tests/game_flow_test.gd 六组缝断言（含 W-按住-不释放 缝与模式切换泄漏）；
+  修复前 5 FAIL，修复后 PASS；45/45 套件绿、--headless --import 零警告、--headless --quit 0。
+- **结论**：两缝修复后完整用户流程（title→mode→pause→resume→menu→restart→cross-mode）robust。

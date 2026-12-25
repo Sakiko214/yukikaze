@@ -203,6 +203,14 @@ var _sky: MeshInstance3D
 var _sky_state := {"t": 0.0}
 
 func _ready() -> void:
+	# W-flow-seam：reload_current_scene（主菜单）后 InputBus 为 autoload 存活——
+	# 清上一轮 held/just 残留（press_counts 为度量，按 bus 契约不清）。
+	var bus0 := get_node_or_null("/root/InputBus")
+	if bus0:
+		bus0.clear_all_state()
+	# W-flow-seam：嵌入/测试上下文（root.add_child）引擎不设 current_scene——
+	# reload_current_scene（主菜单缝）报 null；真机启动流为幂等赋值。
+	get_tree().current_scene = self
 	# 低配模式应用（handoff 步骤 1-3）：配置读取 → viewport 缩放 → terrain 网格喂入。
 	# 基线（LOWSPEC 缺省）：cfg 全默认值 → viewport 不触碰、grid_env 不变 → 行为逐位同现状。
 	_lowspec_cfg = LowSpecCls.from_env()
