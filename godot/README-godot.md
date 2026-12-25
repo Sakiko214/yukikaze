@@ -1,18 +1,19 @@
 # Yukikaze Godot Port
 
 Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本目录为 scripts-first 骨架：场景与脚本分阶段加入。
-整合 pass（2026-12-25 @ 3062120）：顶部「当前状态」为单一事实源；各阶段节为历史记录
-（陈旧内联事实已就地修正并标注）；偏差唯一索引见「偏差索引」；历史性能表合并于文末
-「性能附录」；陈旧 phased-plan 表已删；Layout 按当前树重生成。
+整合 pass（2026-12-25 @ 3062120；当前状态块刷新 @ aa1ceec）：顶部「当前状态」为单一事实源；
+各阶段节为历史记录（陈旧内联事实已就地修正并标注）；偏差唯一索引见「偏差索引」；历史性能表
+合并于文末「性能附录」；陈旧 phased-plan 表已删；Layout 按当前树重生成。
 
-## 当前状态（整合块 @ 3062120；取代下文分散内联事实）
+## 当前状态（整合块 @ aa1ceec；取代下文分散内联事实）
 
 - **引擎钉**：Godot 4.8-stable（便携 exe + sha256 见 Engine pin 节）。
 - **可玩模式**：标题屏 + 3  playable 模式 recon / faf / banshee（title_ui → mission_flow →
   integration_glue；W9/W10-W17 全接线）。
-- **测试套件**：38 个 `*_test.gd`（`ls godot/tests/*_test.gd | wc -l` = 38）；scene_test 24 断言
-  （TL-baseline/TL-low/TL-low-em 于 997b506 加入）；严格平价参考 gen_ref2/3/4
-  （radio/hud/weapons/enemy-AI 回放）。各历史节的 "N/N green" 为该单元当时计数。
+- **测试套件**：40 个 `*_test.gd`（`ls godot/tests/*_test.gd | wc -l` = 40；+window_size_test
+  1c752e0、+presentation_interaction_test bf6df24）；scene_test 26 断言（TL-baseline/TL-low/
+  TL-low-em 997b506、T25 分辨率选择器 df8a4fd、T26 Windows-UX 8481b4a）；严格平价参考
+  gen_ref2/3/4（radio/hud/weapons/enemy-AI 回放）。各历史节的 "N/N green" 为该单元当时计数。
 - **单一当前性能基线**（窗体 RTX Spark N1X；低配 = YUKIKAZE_LOWSPEC=1：content_scale 0.6 +
   terrain grid 65 + cull 15 km + lod_bias 1；vsync off 除注明）：
 
@@ -30,11 +31,12 @@ Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本
   terrain grid 基线 129 / 低配 65。content scale 基线 1.0 / 低配 0.6（mode 2 VIEWPORT +
   显式 css=窗口×factor）。
 - **偏差索引**：见「偏差索引」节（D1-D10 唯一权威；各节偏差段指向该表）。
-- **整合时在途**：无——yuki-audit 低配 main.gd 接线已落 997b506；yuki-unity-probe
-  JDK/SDK + APK 已落 3062120。
-- **已知陈旧头（非本文件所有者）**：scripts/model/b4_model.gd 头 6-7 行仍称 "Label3D /
-  尾焰 deferred"——代码已于 3b084da 改 Sprite3D+ImageTexture、flame 模块 6becc23 + W9
-  接线 b4 尾焰；头刷新待 b4 所有者。
+- **整合时在途**：yuki-unity-probe gameplay-progression 验证（报告未落地）+ yuki-audit
+  post-LCG 检查；已落至 aa1ceec（低配接线 997b506、Android 工具链+APK 3062120、Windows 适配
+  8481b4a、分辨率选择器 df8a4fd、标签裁切+window_size_test 1c752e0、缺口闭合 bf6df24、
+  卫生扫查 9657688、LCG 统一 c3030e4+aa1ceec）。
+- **已知陈旧头**：无——b4_model.gd 头注已于 c3030e4 刷新为当前状态（Sprite3D 3b084da +
+  jet_flame W9 集成）；全树无待刷新头注。
 
 ## Gates（CI-style，exit 0 iff pass）
 
@@ -42,7 +44,7 @@ Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本
   `SMOKE_MODE=gameplay node tools/smoke.js`；`node tools/input-probe.js`。
 - Godot 并行套件循环（CI godot job，4c59863）：xargs -P 4 遍历 godot/tests/*_test.gd，
   每实例独立 XDG_DATA_HOME 隔离，单套件 timeout 240，`SUITE <name> rc= duration=` 摘要行，
-  任一非零 → 作业 exit 1。本地 38 套件墙时：并行 ~13 s vs 串行 ~34 s。
+  任一非零 → 作业 exit 1。本地 40 套件墙时：并行 ~13-14 s vs 串行 ~34 s。
 - 单套件：`godot_console.exe --headless --path godot -s tests/<name>.gd`。
 - `--headless --quit --path godot` exit 0；`--headless --import` 零告警。
 
@@ -489,7 +491,7 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
   recon/（pod_scan）、game/（combat_manager/enemy_manager/mission_flow/title_ui/integration_glue/
   faf_mode/banshee/env_events/world_texts/mouse_aim_law/anomaly_tutorial/low_spec）；main.gd 场景根
 - `scenes/` — main.tscn（run/main_scene）+ 预览场景（hud/tactical/title）
-- `tests/` — 38 个 `*_test.gd` + parity/（gen_ref2/3/4 + radio/hud/weapons/enemy_ref json）+ refs/
+- `tests/` — 40 个 `*_test.gd` + parity/（gen_ref2/3/4 + radio/hud/weapons/enemy_ref json）+ refs/
   （gen_ref.js + terrain/flight/meta json）
 - `tools/` — perf_harness.gd/.tscn（W16a 测量仪器）
 - `shaders/` — bloody_road.gdshader
@@ -1715,7 +1717,7 @@ detail_hidden——跳过外羽流+马赫环）、剔除 20km→15km（远端实
 - **隔离机制（实证）**：Godot 4.8 CLI 无 --userdir 旗标（--help 实证）；Linux userdir 走
   XDG_DATA_HOME → 每实例独立 /tmp/gud-<suite>。项目 .godot 导入缓存为只读共享（--import
   步骤先行构建；-s 运行只读消费）——本地 N=4 三轮全绿无 stomp/无误判。
-- **墙时**：[整合修正] 串行 34s / 并行 7-12s 为 29 套件时实测；当前 38 套件并行 ~13 s；
+- **墙时**：[整合修正] 串行 34s / 并行 7-12s 为 29 套件时实测；当前 40 套件并行 ~13-14 s；
   CI godot job 全作业（含下载+sha512+导入+并行套件）实测 21 s（run 51746829423）。
 - **flake**：并行 N=4 三轮 + 编码验证轮全绿——历史 scene_test 负载 flake 未在 N=4 复现，
   无需序列化或容差调整（记录为观察结论）。
