@@ -1960,3 +1960,29 @@ windows_release_arm64.exe → ARM64 原生导出可行（预设 binary_format/ar
 **验证**：scene_test 26/26（T26：失锁杆量 reset + 点击重锁律/主场景计数 + resize
 参数——headless -s 下 Input.mouse_mode 为空操作，断言改律层+计数钩子）；40/40
 套件全绿；--quit exit 0；--import 零告警；重导出 exe → 标题跑通。
+
+## WINDOWS — ARM64 原生导出（本机原生运行）(DONE)
+
+**能力发现**：Godot 4.8 Windows Desktop 导出支持 `binary_format/architecture="arm64"`
+（模板含 windows_release_arm64.exe）；新增 **preset.3 "Windows ARM64"**（与 preset.0
+x86_64 同构的独立命名预设——两种交付均可复现）。
+
+**导出实证**：`--headless --export-release "Windows ARM64" build/windows/yukikaze-win-arm64.exe`
+→ **100 415 488 B**；PE machine type 实证：arm64 exe = **0xAA64（ARM64 原生）**，
+x64 exe = 0x8664（Prism 模拟路径）——struct 读 PE 头 e_lfanew+4 双 exe 对照。
+ARM64 进程在 ARM64 OS 上为原生加载（Prism 仅介入 x86/x64-on-ARM64）。
+
+**原生运行验证**：窗口化跑至标题（win_arm64_title.png 读验——标题/设置/分辨率
+选择器完整）。
+
+**交付物矩阵**：
+| 机器 | 交付物 | 运行方式 |
+|---|---|---|
+| ARM64 Windows（本机 RTX Spark N1X） | build/windows/yukikaze-win-arm64.exe（preset.3） | 原生 |
+| x64 Windows / 通用 | build/windows/*.x86_64.*（preset.0） | 原生或 Prism |
+| Android 真机 | build/android/yukikaze-android.apk（preset.2，gitignore） | 原生 |
+
+**APK/exe gitignore 决策**：build/ 在 .gitignore（:6）——exe/apk 为构建产物不入库
+（arm64 exe 100 MB / x64 112 MB / apk 84 MB）；按上列命令再生。
+
+**验证**：--headless --import 零告警（preset.3 解析通过）；40/40 套件全绿。
