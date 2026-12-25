@@ -9,6 +9,7 @@ const PodScanCls := preload("res://scripts/recon/pod_scan.gd")
 const FacilitiesCls := preload("res://scripts/world/facilities.gd")
 const FafModeCls := preload("res://scripts/game/faf_mode.gd")
 const BansheeCls := preload("res://scripts/game/banshee.gd")
+const BSC_PART_SCALE := 1.5   # banshee PART_SCALE（weapons 镜像 callable 用）
 const WorldTextsCls := preload("res://scripts/game/world_texts.gd")
 const TerrainCls := preload("res://scripts/flight/terrain.gd")
 const WorldWrapCls := preload("res://scripts/world/world_wrap.gd")
@@ -113,8 +114,33 @@ func tick_banshee(st: Dictionary, dt: float) -> Array:
 				if str(se.get("kind", "")) == "announce":
 					evs.append({"kind": "comm", "text": str(se.get("text", ""))})
 	if banshee.current.is_empty():
+		st.erase("banshee")
+		st.erase("banshee_hit")
 		return evs
 	var ban: Dictionary = banshee.current
+	# 活形状镜像：weapons.update_bullets 的女妖分支读 st["banshee"] +
+	# st["banshee_hit"] Callable(bnd,x,y,z)->float（伤害倍率）；未镜像前该分支
+	# 在活路径恒死（st 无写者）。callable 内同步扣部位 hp（weapons 扣 current hp）。
+	st["banshee"] = ban
+	st["banshee_hit"] = func(bnd: Dictionary, x: float, y: float, z: float) -> float:
+		var cat: int = banshee.part_category_at(Vector3(x, y, z))
+		if cat <= 0:
+			return 0.0
+		var pt: Vector3 = Vector3(x, y, z)
+		for p_v in (bnd.get("parts", []) as Array):
+			var p: Dictionary = p_v
+			if bool(p.get("destroyed", false)):
+				continue
+			var pc := Vector3(float(bnd.get("x", 0.0)) + float(p.get("ox", 0.0)) * BSC_PART_SCALE,
+				float(bnd.get("y", 0.0)) + float(p.get("oy", 0.0)) * BSC_PART_SCALE,
+				float(bnd.get("z", 0.0)) + float(p.get("oz", 0.0)) * BSC_PART_SCALE)
+			var rr := float(p.get("r", 0.0)) * BSC_PART_SCALE + 12.0
+			if pt.distance_squared_to(pc) < rr * rr:
+				p["hp"] = float(p.get("hp", 0.0)) - 6.0 * float(cat)
+				if float(p["hp"]) <= 0.0:
+					p["destroyed"] = true
+				break
+		return 6.0 * float(cat)
 	var bpos := Vector3(float(ban.get("x", 0.0)), float(ban.get("y", 0.0)),
 		float(ban.get("z", 0.0)))
 	var br := BansheeCls.HULL_SPHERE     # 上游 hull 球门限；部位球在系统内再判

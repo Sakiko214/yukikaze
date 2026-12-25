@@ -471,8 +471,12 @@ func _run_tests() -> void:
 			var ev20: Dictionary = MAL.apply_mouse_aim(main._mf_state,
 				Vector2(100.0, 50.0), true, "faf", "playing")
 			var ms20: Dictionary = main._mf_state["mstick"]
-			if absf(float(ms20.get("rx", 0.0)) - 0.21) > 1e-3 \
-					or absf(float(ms20.get("ry", 0.0)) - (-0.105)) > 1e-3 \
+			# sens 缩放随活 game_opts（标题配置持久化）：期望值按 sens 折算
+			var go20: Dictionary = main._mf_state.get("game_opts", {})
+			var sens20 := float(go20.get("sens", 1.0))
+			var ydir20 := -1.0 if bool(go20.get("invert_y", false)) else 1.0
+			if absf(float(ms20.get("rx", 0.0)) - 0.21 * sens20) > 1e-3 \
+					or absf(float(ms20.get("ry", 0.0)) - (-0.105 * sens20 * ydir20)) > 1e-3 \
 					or absf(float(ms20.get("hold", 0.0)) - 0.15) > 1e-6:
 				_fail("T20", "stick law mismatch: %s" % str(ms20))
 			else:
@@ -790,12 +794,54 @@ func _run_tests() -> void:
 		else:
 			main30.free()
 			_pass("T30 (single faf drive: glue.tick leaves faf t untouched)")
+	# T31 — weapons 女妖分支活镜像：st["banshee"]/st["banshee_hit"] 由 glue 镜像；
+	# weapons.update_bullets 消费活 p_bullets → 女妖 hp/部位 hp 下降。
+	var g31 = IG.new()
+	var st31: Dictionary = {"player": {"x": 0.0, "y": 1000.0, "z": 0.0},
+		"p_bullets": [], "enemies": [], "missiles": [], "e_bullets": [],
+		"friendlies": [], "facilities": [], "fake_echoes": [], "flares": [],
+		"flares_alt": []}
+	g31.start_recon(st31)
+	g31.mf = {"banshee": true, "mode": "banshee"}
+	g31.tick_banshee(st31, 0.05)
+	if (st31.get("banshee", null) == null) or not (st31.get("banshee_hit", null) is Callable):
+		_fail("T31", "glue did not mirror st[banshee]/st[banshee_hit]")
+	else:
+		var ban31: Dictionary = st31["banshee"]
+		var hp31 := float(ban31.get("hp", 0.0))
+		var p31: Dictionary = (ban31.get("parts", []) as Array)[0]
+		st31["p_bullets"] = [{"alive": true, "x": float(ban31["x"]) + float(p31.get("ox", 0.0)) * 1.5,
+			"y": float(ban31["y"]) + float(p31.get("oy", 0.0)) * 1.5,
+			"z": float(ban31["z"]) + float(p31.get("oz", 0.0)) * 1.5,
+			"px": 0.0, "py": 0.0, "pz": 0.0, "vx": 0.0, "vy": 0.0, "vz": 0.0,
+			"r": 14.0, "life": 1.0, "t": 0.0, "dmg": 1.0, "_vid": 901}]
+		const W31 := preload("res://scripts/combat/weapons.gd")
+		W31.update_bullets(st31, 0.016)
+		if float(ban31.get("hp", 0.0)) >= hp31:
+			_fail("T31", "weapons banshee branch did not damage: %f" % float(ban31.get("hp", 0.0)))
+		else:
+			_pass("T31 (weapons banshee branch live via glue mirror)")
+	# T32 — scan confirm 给 mf score 加分（活路径 _on_scan_confirm）+ HUD 同步
+	main._confirm_done = false
+	var shot_save32: String = main._shot_path
+	main._shot_path = ""   # 避免 T3 残留的 shot path 触发 _capture_shot 分支
+	var sc0 := int(main._mf_state.get("score", 0))
+	main._on_scan_confirm({"confirm": true,
+		"intel": {"label": "T32", "score_add": 300, "radio": {}}})
+	var sc1 := int(main._mf_state.get("score", 0))
+	var hd32: Dictionary = main._hud_snapshot()
+	main._shot_path = shot_save32
+	if sc1 != sc0 + 300 or float(hd32.get("data", -1.0)) != float(sc1):
+		_fail("T32", "confirm score/hud mismatch: %d->%d hud=%s" % [sc0, sc1,
+			str(hd32.get("data", null))])
+	else:
+		_pass("T32 (confirm adds mf score and HUD reflects it)")
 	# harness false-green guard
-	if results.size() != 30:
+	if results.size() != 32:
 		failures += 1
 		print("FAIL harness: only %d tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (30 tests)")
+		print("ALL PASS (32 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

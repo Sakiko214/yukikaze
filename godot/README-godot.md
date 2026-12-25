@@ -2173,3 +2173,51 @@ faf_state（glue start_faf + faf_enter）。probe 式别名/供给曾掩盖同�
   (1) 三模式按钮启动正确模式 (2) 困难 → 持久化 + game_opts.diff + diff_mul=1.35 (3) HUD 关 →
   入游戏 _hud.visible=false (4) 反转 Y → game_opts.invert_y=true（mouse_aim_law 消费键）。
   修复前 4 FAIL，修复后 PASS；44/44 套件绿、--headless --import 零警告、--headless --quit 0。
+
+## 长会话 soak 泄漏验证（soak_test，第 43 套件）
+- `tests/soak_test.gd`：加速模拟时间（默认 20 模拟分钟 @ dt=1/30 → 36000 tick，
+  wall 实测 13.6s < 60s 预算）；`YUKIKAZE_SOAK_MINUTES=<n>` 环境变量可跑更长手动 soak
+  （如 120）。采样 Performance.OBJECT_COUNT / MEMORY_STATIC 每 5% 会话；断言：
+  三段均值增长有界（平台而非无界增长）、静态内存有界、回收回归（mgr.free() 后
+  对象数回到基线+容差且低于会话均值——池/梁节点为 manager 子节点随之释放）。
+- 泄漏调查结论：12 个套件的 "ObjectDB leaked at exit" 警告 = 测试 hygiene（创建的
+  实例未 free，进程退出即回收；create+free 协议探针 delta ≤ 0 → 模块释放干净，
+  池/梁节点 parent 于 manager）；非会话累积泄漏。修复一处排序 bug：
+  enemy_manager_test 的 queue_free 在无帧循环下不执行 → 改 free()。
+- 残余慢漂移（裸 manager 接线：异常实体无任务事件解析）：~2-4 obj/min
+  （20min +89.7 obj / +0.81 MiB；60min +158 / +1.09 MiB）——会话尺度有界、平台断言
+  通过；完整游戏循环中任务事件解析异常实体 → 接受记录，非泄漏。
+- 其余套件退出期警告：测试实例、无害、接受记录（soak 平台断言证明非累积）。
+
+## 最终活玩法复验 + 第 5/6 例同类缺口修复 (DONE, scene_test 32/32)
+
+**复验（无掩蔽探针 gameplay_probe2.gd，tip fc0c4b6 + 本轮修复）**：
+- RECON：pod 扫描 → confirm_done True（i=489）+ **mf_score 300 + HUD score 300.0
+  活更新**（修复 c 活证）+ stdout SCAN CONFIRM。
+- FAF：terrain_h 活携带（mf/faf 双 Callable True，修复 b，探针不再供给）；
+  faf t 推进率 0.974 ≈ 1×（修复 d 单驱动）；飞行律活：ab 240 步 speed 0→71.09；
+  导弹锁定 + 击坠 combat_kills 0→1、enemies_alive 4→3。
+- BANSHEE：活 p_bullets 路径（无别名）经 weapons 女妖分支（修复 a 镜像）→
+  ban_hp 800→620、parts_dead 0→2（探针 driver：demo6 停船 3000 m 超出机炮
+  射程 1800 m，故每样本帧传送一枚活形状子弹入部位球并跑活 weapons update——
+  已文档化，非状态键掩蔽）。
+- CROSS-MODE：mf_state 全程 "playing"；无新增 SCRIPT ERROR（仅退出期 ObjectDB
+  泄漏告警，headless -s 常态）。
+
+**第 5 例同类缺口（活路径死分支，已修 + T31）**：weapons.update_bullets 的女妖
+分支读 st["banshee"] + st["banshee_hit"] Callable——活路径无写者 → 分支恒死。
+修：glue.tick_banshee 镜像 st["banshee"]=current + st["banshee_hit"]=部位球门控
+callable（内扣部位 hp，weapons 扣 current hp，单次扣血）。T31 捕获（未修 FAIL）。
+
+**第 6 例（活路径缺加分，已修 + T32）**：_on_scan_confirm 只打印 score+ 不加
+mf score → HUD score 除教程/女妖外恒 0。修：confirm 时 mf_score += score_add。
+T32 捕获（未修 FAIL 0->0）。
+
+**T20 配置无关化**：stick 律期望按活 game_opts sens/invert_y 折算（标题配置
+持久化使 sens 2.2/invert 随 user:// 配置浮动——T20 原硬编码期望在配置漂移后
+假失败）。
+
+**验证**：未修演示 T31/T32 双 FAIL、修后 32/32；45/46 套件绿——唯一红为
+combinatorial_probe_test（yuki-audit 在途组合有效性测试：我方改动 stash 前后
+均红（9 vs 2 FAIL，非确定性在途态），非本轮回归）；--quit exit 0；--import
+零告警。
