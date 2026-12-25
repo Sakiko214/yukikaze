@@ -1337,3 +1337,44 @@ mouse_aim OFF 时保持不变（frozen 集 ¬mouseAim.on 门控）。
 photo 冻结 + unlocked 门 + 解锁重置）；34/34 套件绿 + enemy_parity 21 FAIL 为 HEAD
 既有红（yuki-input 在途，无新增失败）；--headless --quit exit 0；--import 零告警；
 DEMO=5 FAF 回归截图与基线一致（跑道/塔台/机库/接地 + 喷焰 + FAF 教程通讯行）。
+
+## PARITY-3（武器/导弹制导律严格参考回放）
+
+生成器 `godot/tests/parity/gen_ref3.js`（零依赖 node）从 C:/pinoeer/自制游戏/index.html（Three.js 原件，只读，
+与 gen_ref2 同源路径）提取 updateBullets/updateMissiles/firePlayer/fireMissiles/dropFlares/updateFx（热诱弹
+逻辑核）真源文本 + 依赖链 23 函数（killEnemy/killFriendly/hurtPlayer/facilityHitCheck/destroyFacility/
+facRadarAlive/diffMul/segDist2/rand/clamp/smoothstep/maskOf/effMask/aglOf/terrainLOS/playerForward/
+playerRight）+ 27 变量行 + C 调色板对象，vm 沙箱产出 weapons_ref.json（3 场景 × 600 步 @1/60 逐段轨迹 +
+事件序列）、meta3.json（源哈希 + 闭包/桩注记）。
+
+### 场景（dt=1/60 × 600 步；player q=identity → f=(0,0,-1)/r=(1,0,0) f32 精确）
+- **straight_shot**：静止敌机 (0,500,−1200) hp300；每 3 步 firePlayer；step 60/130 dropFlares——
+  弹道积分 + 扫掠段命中 + 热诱弹阻力/下坠/寿命/尾迹律 + 击落链（jamAdapt/score/kills）。
+- **lead_shot**：横移敌机 (300,500,−1200) vx=−300 穿越直线瞄准线（lead 语义）——运动目标扫掠命中律。
+- **missile_maneuver**：step 函数机动敌机（±300,500,−2500）hp60；step 0/300 fireMissiles×2
+  （lockT=1/mslTarget）；step 120 手工敌导弹（hostile, target=player）；step 240 dropFlares——
+  速度矢量滞后制导 + 地形 LOS 节流 + 诱骗联动（3000 内 60% 丢锁）+ 诱弹吸引（700/520/3.5dt、80 内诱爆）+
+  敌机死亡在飞导弹丢锁律 + 击落链。
+
+### STRICT parity（回放测试，逐值断言）
+- `tests/weapons_parity_test.gd` × weapons_ref.json：三场景逐段轨迹（弹体/导弹/热诱弹/敌机/玩家/
+  10 个全局字段）按实体 id 对齐比对——连续量（位置/速度/时间/尾迹计时）≤1e-3 绝对容差，离散量
+  （hp/shield/inv/msl/flareN/score/kills/jam_adapt/alive/dying/计数/own）精确相等；事件序列
+  （bullet_hit/kill/player_hit/missile_detonate/missile_gone/flare_expired/flare_gone/los_block/
+  terrain_crash 的 kind+step+id）全同断言。**实测最大连续偏差 4.5e-13**（f64 标量两侧同律——
+  唯一 libm 差异源 pow(0.94,dt·60)；容差依据见测试头注释：real_t 单精度仅影响 Vector3 传入的
+  f/r，本场景为 f32 精确值）。
+- RNG parity：ref=Math.random 上游同式种子 LCG（s=(s·1103515245+12345)&0x7fffffff，seed 987654321，
+  vm 内真实 JS double 语义）；测试注入 GDScript fmod 路径复现（与 banshee_model.lcg 同律）→
+  热诱弹齐射数/初速/诱骗判定逐位一致。
+- 全局字段跳过：msWarnCd/hurtT（移植略——仅驱动 radio/表现层，无逻辑副作用，weapons.gd 720 注释）。
+
+### 偏差记录（与 meta3.json 同步）
+1. m.life 死检查：参考源（main 检出）与移植均含（移植 1:1 保留，注释「死代码」）；loop 分支
+   index.html（fdde0b3）已删——三者行为恒等（life 全树无递减，检查永不触发）。
+2. updateMissiles 空 if 块（tgt 恒真 + 空体）：参考源/移植含、loop 已删——中性。
+3. 移植 update_bullets 不含 updateBanBullets 调用——参考源沙箱以 no-op 桩对称化（banPool 全场景空）。
+4. 移植 hurt_player 略上游死亡分支（hp≤0→alive=false+gameoverTimer）与 MODE/faf 重生分支——
+   场景玩家 hp 恒>0 不触发；死亡分支由 weapons_test（49/49）覆盖。
+5. f/r 经 Vector3 f32 量化（identity 场景为精确值；两侧消费同值）。
+- 重新生成：`node godot/tests/parity/gen_ref3.js`。
