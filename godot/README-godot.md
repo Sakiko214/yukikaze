@@ -1842,3 +1842,37 @@ min-sdk 由 Godot 4.8 android 模板自带（24，满足 W23 规程）；target/
 调和注：T1/T5 的 recon 43935/422 与 T2/T3 的 43971/414 之差 = W16b 设施 bucket 网格 +36 三角
 与 −8 超距设施实例（W16b 节注）；当前单一基线 = 当前状态块（43971/414/60.0）。
 
+
+## WINDOWS — 主交付物 + Windows QoL 适配 (DONE, scene_test 24/24)
+
+**主交付物**：Windows Desktop 导出（export_presets.cfg preset.0；embed_pck + console
+wrapper；export_path build/windows/{name}.{arch}.{platform}.exe）。本轮实证：
+headless re-export → `win_primary.exe`（112 347 808 B）→ 窗口化跑至标题
+（win_title.png 与基线一致）；Android/iOS 为未来项（APK 已在
+godot/build/android/yukikaze-android.apk，build/ gitignore，供后续真机验证）。
+
+**调查结论（适配前状态）**：(a) 无全屏/窗口切换键（无 F11/Alt+Enter、无
+window_set_mode 调用）；(b) 标题设置仅 sens/vol/diff/hud/invert——无分辨率/画质
+选择器；(c) project.godot 无 [display] 节——默认窗口 1152×648、stretch 禁用；
+(d) 窗口默认可 resize，HUD/overlay 经 to_screen 逐帧活视口适配 resize（安全）。
+
+**新增 QoL（additive，main.gd）**：
+- **F11 / Alt+Enter 全屏切换** `_toggle_fullscreen()`：记住窗口尺寸/位置以便还原；
+  进全屏时 viewport content_scale_mode = CANVAS_ITEMS + aspect KEEP（UI 随分辨率
+  缩放——实证 3840×2160 标题清晰可读 win_full.png）；退全屏回 stretch 中性
+  （TL-baseline 低配基线契约 mode=0，project.godot 保持无 [display] 节以免扰动）。
+- **YUKIKAZE_FULL=1**（env 或 `--` 参数）：启动即全屏（截图/演示用钩子）。
+- 枚举基类实证：ContentScaleMode/ContentScaleAspect 在 **Window** 类
+  （Window.CONTENT_SCALE_MODE_* / Window.CONTENT_SCALE_ASPECT_KEEP），
+  CanvasItem/Viewport 基类均无——ClassDB 探针实证。
+
+**vsync × perfLevel 交互（文档）**：Godot 桌面默认 vsync 开 → ~60 fps 封顶
+≥48 → perfLevel 0（喷焰全细节）；低配关 vsync 后 fps<34 → perfLevel 2
+（jet_flame B16-2 门控外羽流+马赫环）——fps EMA 律（main.gd 0.95/0.05）与
+low_spec perf_level_target 取 max 叠加，交互自洽。
+
+**分辨率处理（文档）**：窗口 resize 安全（HUD 活视口）；全屏由 stretch 缩放；
+标题分辨率选择器未加（title_ui 非本轮所有权）——记录为后续候选。
+
+**验证**：scene_test 24/24；39/39 套件全绿（无新增失败）；--headless --quit
+exit 0；--import 零告警；导出 exe 窗口化标题截图 + 全屏截图读验。

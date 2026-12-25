@@ -174,6 +174,9 @@ var _perf_sampling := false
 var _fac_root: Node3D
 var _mouse_delta := Vector2.ZERO
 var _mouse_click := false
+var _win_size_saved := Vector2i.ZERO
+var _win_pos_saved := Vector2i.ZERO
+var _full_arg := false
 var _perf_enabled_arg := false
 var _perf_mode_arg := ""
 var _perf_seconds_arg := ""
@@ -234,6 +237,13 @@ func _ready() -> void:
 				"perf_%s.json" % (_perf_mode if _perf_mode != "" else "game"))
 		if _perf_mode != "" and _perf_mode != "title":
 			call_deferred("_perf_start_mode")
+	if _full_arg or OS.get_environment("YUKIKAZE_FULL") == "1":
+		_win_size_saved = DisplayServer.window_get_size()
+		_win_pos_saved = DisplayServer.window_get_position()
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		get_viewport().content_scale_mode = \
+			Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+		get_viewport().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 	if _demo == 1 or _demo == 2 or _demo == 3:
 		_on_mode_start("recon", false)      # DEMO 1/2/3：直入 recon（标题跳过）
 
@@ -341,6 +351,8 @@ func _parse_shot_args(args: PackedStringArray, env_grid: String) -> void:
 	for a in args:
 		if a.begins_with("YUKIKAZE_SHOT="):
 			_shot_path = a.substr("YUKIKAZE_SHOT=".length())
+		elif a.begins_with("YUKIKAZE_FULL="):
+			_full_arg = a.substr("YUKIKAZE_FULL=".length()) == "1"
 		elif a.begins_with("YUKIKAZE_PERF="):
 			_perf_enabled_arg = a.substr("YUKIKAZE_PERF=".length()) == "1"
 		elif a.begins_with("YUKIKAZE_PERF_MODE="):
@@ -452,6 +464,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_consume_mf_events()
 			KEY_F:
 				_mouse_aim_toggle()
+			KEY_F11:
+				_toggle_fullscreen()          # Windows QoL：全屏切换
+			KEY_ENTER:
+				if event.alt_pressed:
+					_toggle_fullscreen()      # Alt+Enter 同效
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_mouse_delta += event.relative
 	if event is InputEventMouseButton and event.pressed:
@@ -477,6 +494,27 @@ func _unhandled_input(event: InputEvent) -> void:
 		# W23(e)：仅摇杆指针的 drag 驱动杆量；其他区域 drag 不动杆
 		if ev_d.index == _touch_stick_idx:
 			_touch_vec = _touch.stick_vector(ev_d.position - _touch_origin)
+
+## Windows QoL：F11 / Alt+Enter 全屏切换（记住窗口尺寸/位置以便还原）。
+func _toggle_fullscreen() -> void:
+	if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		if _win_size_saved != Vector2i.ZERO:
+			DisplayServer.window_set_size(_win_size_saved)
+			DisplayServer.window_set_position(_win_pos_saved)
+		# Windows QoL：窗口态回 stretch 中性（TL-baseline 基线契约）
+		get_viewport().content_scale_mode = \
+			Window.CONTENT_SCALE_MODE_DISABLED
+	else:
+		_win_size_saved = DisplayServer.window_get_size()
+		_win_pos_saved = DisplayServer.window_get_position()
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		# Windows QoL：全屏下 UI 按 canvas_items stretch 随分辨率缩放
+		# （project.godot 保持 stretch 中性以免扰动低配基线测试）
+		get_viewport().content_scale_mode = \
+			Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+		get_viewport().content_scale_aspect = \
+			Window.CONTENT_SCALE_ASPECT_KEEP
 
 ## W13：暂停覆盖层（上游 pause UI：继续/主菜单）。
 func _build_pause_ui() -> void:
