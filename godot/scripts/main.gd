@@ -178,6 +178,9 @@ var _mouse_click := false
 var _win_size_saved := Vector2i.ZERO
 var _win_pos_saved := Vector2i.ZERO
 var _full_arg := false
+var _relock_count := 0
+var _resize_arg := ""
+var _resize_done := false
 var _perf_enabled_arg := false
 var _perf_mode_arg := ""
 var _perf_seconds_arg := ""
@@ -353,6 +356,8 @@ func _parse_shot_args(args: PackedStringArray, env_grid: String) -> void:
 	for a in args:
 		if a.begins_with("YUKIKAZE_SHOT="):
 			_shot_path = a.substr("YUKIKAZE_SHOT=".length())
+		elif a.begins_with("YUKIKAZE_RESIZE="):
+			_resize_arg = a.substr("YUKIKAZE_RESIZE=".length())
 		elif a.begins_with("YUKIKAZE_FULL="):
 			_full_arg = a.substr("YUKIKAZE_FULL=".length()) == "1"
 		elif a.begins_with("YUKIKAZE_PERF="):
@@ -447,6 +452,17 @@ func _on_mode_start(mode: String, banshee: bool) -> void:
 		_title.visible = false
 
 ## W10/W13/W14 输入：P/O/T 相机模式、K 截图、ESC 暂停、触摸摇杆/开火区。
+## Windows UX：焦点丢失（Alt-Tab/最小化遮挡）→ 释放指针锁；杆量由 pointerlock_law
+## 次帧归零（防粘杆）；重锁循上游 5854 点击条件（_mouse_aim_tick 内 pointerlock_law）。
+## 音频决策：最小化/遮挡时 Godot _process 与音频继续（与上游窗口化游戏语义一致——
+## 渲染停、模拟与声音不停）；文档化选择，不做额外暂停。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		pass   # 重锁经点击条件，不在焦点事件里强制
+
 func _unhandled_input(event: InputEvent) -> void:
 	if _game_built and event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
@@ -615,6 +631,7 @@ func _mouse_aim_tick(delta: float) -> void:
 	if not str(ple.get("text", "")).is_empty():
 		_push_comm("SYS", str(ple.get("text", "")), "info")
 	if bool(ple.get("request_lock", false)):
+		_relock_count += 1          # 可测试钩子：headless -s 下 mouse_mode 读取为空操作
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 ## G4：通讯通道统一出口——radio.push + 屏幕空间文字（上游 addTextP 同位）。
@@ -1071,6 +1088,12 @@ func _step_flight(delta: float) -> void:
 			_lowspec_cull)
 	# 低配模式敌机后处理（handoff 步骤 5-6：cull 外界随动 + LOD 粗化；enemy_manager 只读）
 	_lowspec_apply_em()
+	# ---- Windows UX：游戏中期 resize 钩子（截图/验证用）----
+	if _resize_arg != "" and not _resize_done and _game_built and _demo_t >= 1.0:
+		_resize_done = true
+		var parts_r := _resize_arg.split("x")
+		if parts_r.size() == 2:
+			DisplayServer.window_set_size(Vector2i(int(parts_r[0]), int(parts_r[1])))
 	# ---- G1/W12：世界文字 life 律/上浮/过期 ----
 	WorldTextsCls.tick(_combat.st, delta)
 	# ---- W11：教程/异常体/路锚逐帧 ----

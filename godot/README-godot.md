@@ -1928,3 +1928,35 @@ scene_test 同律）三尺寸 feed 不崩 + 根含 Control 子节点。
 注：窗口化内部视口尺寸受 yuki-unity-probe 在飞 main.gd/project.godot WIP 扰动
 （1600×900 / 1152×648 响应 800×600 / 1280×720 请求）——vp_h=600/720 的精确验证由
 静态测试承担；截图验证标签栈可见性于实际渲染视口。
+
+## WINDOWS 整合 UX 验证与打磨 (DONE, scene_test 26/26)
+
+**a. 焦点丢失/指针锁**：main `_notification(NOTIFICATION_WM_WINDOW_FOCUS_OUT)` →
+释放指针锁（CAPTURED→VISIBLE）；杆量防粘杆由 pointerlock_law 次帧 reset（locked=false
+分支）实证；重锁循上游 5854 点击条件（_mouse_aim_tick 内 request_lock → CAPTURED，
+_relock_count 可测试计数）。**音频决策（文档）**：最小化/遮挡时 Godot _process 与
+音频继续、渲染停——与上游窗口化游戏语义一致，不做额外暂停。
+
+**b. 全屏 × 分辨率**：F11/Alt+Enter 与分辨率选择器共享 _win_size_saved 挂起语义
+（全屏中选择→退出全屏还原新尺寸）；T25/T26 覆盖律层回环；live 路径同函数
+（_toggle_fullscreen 即测试调用者）。
+
+**c. 游戏中期 resize**：YUKIKAZE_RESIZE=<w>x<h> 钩子（_demo_t≥1 时 window_set_size
+一次）；win_resize_mid.png 实证 1600×900 下 HUD 四角重锚 + 3D 视口满填。
+
+**d. 键盘焦点边**：游戏键全部 _game_built 门控（标题无游戏态不响应 P/O/T/K/F11）；
+标题控件（滑杆/下拉）持焦点时经 Control grab 消费键，_unhandled_input 不触发 →
+无键泄漏双向成立（文档化）。
+
+**图标（已加）**：godot/icon.svg 程序化生成（六出雪花+刃形核心，游戏调色板
+#0d1417/#7fd4e8/#e8f6fa/#bff0ff——零外部资产原则）；project.godot [config]
+icon="res://icon.svg"；--import 零告警。
+
+**ARM64 注记**：本机 RTX Spark N1X 为 ARM64 Windows；Windows Desktop 导出默认
+x86_64（Prism 模拟运行——W9/W16a 基线均此路径实证）。Godot 4.8 模板含
+windows_release_arm64.exe → ARM64 原生导出可行（预设 binary_format/architecture
+="arm64"）；记录为未来项（x64 默认保留以覆盖无 Prism 依赖的环境）。
+
+**验证**：scene_test 26/26（T26：失锁杆量 reset + 点击重锁律/主场景计数 + resize
+参数——headless -s 下 Input.mouse_mode 为空操作，断言改律层+计数钩子）；40/40
+套件全绿；--quit exit 0；--import 零告警；重导出 exe → 标题跑通。

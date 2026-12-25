@@ -686,12 +686,42 @@ func _run_tests() -> void:
 						for i in 2:
 							await process_frame
 						_pass("T25 (selector exists + apply + persist round-trip + fullscreen interaction)")
+	# T26 — Windows UX：焦点丢失释放指针锁 + 点击重锁 + resize 参数解析
+	# headless -s 下 Input.mouse_mode 读写为空操作——断言改在律层 + 可计数钩子：
+	# (a) 失锁（焦点丢失等价 locked=false）→ pointerlock_law 重置杆量（防粘杆）；
+	# (b) faf ∧ playing ∧ mouseAim.on ∧ click → request_lock（主场景 _relock_count 计数）；
+	# (c) resize 参数解析。
+	const MAL26 := preload("res://scripts/game/mouse_aim_law.gd")
+	var st26: Dictionary = main._mf_state
+	st26["mode"] = "faf"
+	st26["state"] = "playing"
+	st26["mouse_aim"] = {"on": true}
+	var ple26a: Dictionary = MAL26.pointerlock_law(st26, false, false, false, "faf", "playing")
+	var ple26b: Dictionary = MAL26.pointerlock_law(st26, false, false, true, "faf", "playing")
+	var faf26 := bool(main._glue.faf_active)
+	var rc0: int = main._relock_count
+	main._glue.faf_active = true
+	main._mouse_click = true
+	main._mouse_aim_tick(0.016)
+	var relock26: bool = main._relock_count > rc0
+	main._glue.faf_active = faf26
+	main._parse_shot_args(PackedStringArray(["YUKIKAZE_RESIZE=1600x900"]), "")
+	if not bool(ple26a.get("reset", false)):
+		_fail("T26", "unlock did not reset stick")
+	elif not bool(ple26b.get("request_lock", false)):
+		_fail("T26", "click-relock law did not request lock")
+	elif not relock26:
+		_fail("T26", "main tick did not act on relock request")
+	elif main._resize_arg != "1600x900":
+		_fail("T26", "resize arg not parsed: %s" % main._resize_arg)
+	else:
+		_pass("T26 (unlock stick reset + click relock law/tick + resize arg)")
 	# harness false-green guard
-	if results.size() != 25:
+	if results.size() != 26:
 		failures += 1
 		print("FAIL harness: only %d tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (25 tests)")
+		print("ALL PASS (26 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

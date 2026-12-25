@@ -197,3 +197,7 @@ dk_summon={
 ]
 }
 
+
+[config]
+
+icon="res://icon.svg"
