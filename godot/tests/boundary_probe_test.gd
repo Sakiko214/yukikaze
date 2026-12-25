@@ -44,7 +44,7 @@ static func _wst(missiles: Array, target: Dictionary) -> Dictionary:
 # 1a missile guidance integration (catches MSL_TURN 2.4->2.3): observed velocity
 #    rotation must match a reference integration at turn=2.4, not at 2.3.
 # ---------------------------------------------------------------------------
-static func _ref_angle(turn: float, steps: int, dt: float, st: Dictionary, m: Dictionary, target: Dictionary) -> float:
+static func _ref_angle(turn: float, steps: int, dt: float, st: Dictionary, m: Dictionary, target: Dictionary, term: bool = true) -> float:
 	var mm := m.duplicate(true)
 	var vx := float(mm.vx)
 	var vy := float(mm.vy)
@@ -60,7 +60,7 @@ static func _ref_angle(turn: float, steps: int, dt: float, st: Dictionary, m: Di
 		if dl == 0.0:
 			dl = 1.0
 		var turn_eff := float(turn) \
-				* (2.2 if dl < 300.0 else 1.0) \
+				* (2.2 if (dl < 300.0) == term else 1.0) \
 				* (1.0 - 0.55 * Weapons.eff_mask(st, target))
 		var k2 := minf(1.0, turn_eff * dt)
 		vx += (dx / dl * MSL_SPD - vx) * k2
@@ -69,6 +69,13 @@ static func _ref_angle(turn: float, steps: int, dt: float, st: Dictionary, m: Di
 		px += vx * dt
 		py += vy * dt
 		pz += vz * dt
+		# update_missiles removes the missile once inside the hit radius
+		# (rr = MSL_HIT_R_BASE + 40); replicate that stop so refs match obs.
+		var hx := float(target.x) - px
+		var hy := float(target.y) - py
+		var hz := float(target.z) - pz
+		if hx * hx + hy * hy + hz * hz < 70.0 * 70.0:
+			break
 	var v := Vector3(vx, vy, vz)
 	var d := Vector3(float(target.x) - px, float(target.y) - py, float(target.z) - pz)
 	return _ang_to(v, d)
@@ -185,6 +192,9 @@ func _probe_dogfight_lead() -> void:
 	var a10 := _ang_to(hv, l10 - epos)
 	_ck(a09 < a10,
 		"dogfight aim tracks DOGFIGHT_LEAD_MUL=0.9 lead point (a09=%.6f a10=%.6f)" % [a09, a10])
+	# sign error class: lead term is +foe_vel; a flipped sign aims at -x side.
+	_ck(hv.x > 0.0,
+		"lead term sign positive (heading x=%.4f; sign flip would aim -x)" % hv.x)
 
 # ---------------------------------------------------------------------------
 # 3 flight response magnitude + clamp (catches MAX_PITCH_RATE/MAX_ROLL_RATE
@@ -258,11 +268,114 @@ func _probe_wrap_half() -> void:
 	var px := float((st["player"] as Dictionary).get("x", 0.0))
 	_ck(absf(px - 23700.0) < 1e-6,
 		"player at 23700 stays inside HALF=24000 (mutated 23500 would wrap it, got %.1f)" % px)
+	# off-by-one class: exact HALF boundary 24000 (mutated 24001 would wrap it).
+	var st2 := { "player": { "x": 24000.0, "y": 0.0, "z": 0.0 } }
+	var ww2 := WorldWrap.new()
+	ww2.wrap_world(st2)
+	var px2 := float((st2["player"] as Dictionary).get("x", 0.0))
+	_ck(absf(px2 - 24000.0) < 1e-6,
+		"player at exactly 24000 stays inside HALF (off-by-one 24001 would wrap, got %.1f)" % px2)
+
+# ---------------------------------------------------------------------------
+# Mutation-CLASS probes (logic inversion / off-by-one / sign error round).
+# ---------------------------------------------------------------------------
+func _probe_terminal_boost() -> void:
+	var target := { "x": 0.0, "y": 3000.0, "z": 200.0, "alive": true, "dying": 0.0,
+		"special": false, "hp": 100.0 }
+	var m := {
+		"x": 0.0, "y": 3000.0, "z": 0.0,
+		"vx": MSL_SPD, "vy": 0.0, "vz": 0.0,
+		"hostile": false, "turn": 2.4, "spd": MSL_SPD,
+		"life": 10.0, "t": 0.0, "boost": 0.0,
+		"target": target, "trail": [], "alive": true,
+	}
+	var m0 := m.duplicate(true)
+	var st := _wst([m], target)
+	for i in 20:
+		Weapons.update_missiles(st, 0.1)
+	var ang_obs := _ang_to(Vector3(float(m.vx), float(m.vy), float(m.vz)),
+		Vector3(float(target.x) - float(m.x), float(target.y) - float(m.y),
+			float(target.z) - float(m.z)))
+	# inside 300 m the terminal multiplier applies: rotation must match the
+	# terminal-on reference, not the terminal-off reference.
+	var a22 := _ref_angle(2.4, 20, 0.1, st, m0, target, true)
+	var a24 := _ref_angle(2.4, 20, 0.1, st, m0, target, false)
+	_ck(absf(ang_obs - a22) < absf(ang_obs - a24),
+		"terminal boost applies inside 300 m (obs=%.6f refTerm=%.6f refNoTerm=%.6f)" % [ang_obs, a22, a24])
+
+func _probe_peaceful() -> void:
+	var enemy := _mk_enemy(0.0, 3000.0, 0.0, "patrol")
+	enemy["peaceful"] = true
+	var foe := { "x": 1000.0, "y": 3000.0, "z": 0.0, "alive": true, "dying": 0.0,
+		"special": false }
+	var player := { "x": 0.0, "y": 3000.0, "z": 0.0, "alive": true,
+		"q": Quaternion.IDENTITY, "jamming": false, "shield": 50.0, "shieldMax": 50.0 }
+	var st := _est(foe, player)
+	EnemyAI.ai_update(enemy, DT, st, true)
+	_ck(String(enemy.get("state", "")) == "ingress",
+		"peaceful entity stays in ingress despite foe at 1000 m (inverted gate would engage, got %s)"
+				% str(enemy.get("state", "")))
+
+func _probe_pod_cone() -> void:
+	var ps := PodScan.new()
+	ps.seed_rng(1)
+	ps._fe_cd = 99.0
+	ps._fe_list = [
+		{ "id": 1, "alive": true, "revealed": false, "t": 0.0, "life": 100.0,
+			"confirm_t": 0.0, "x": 0.0, "y": 0.0, "z": 3000.0 },
+		{ "id": 2, "alive": true, "revealed": false, "t": 0.0, "life": 100.0,
+			"confirm_t": 0.0, "x": 0.0, "y": 0.0, "z": -3000.0 },
+	]
+	ps.update_fake_echoes(1.3, { "x": 0.0, "y": 0.0, "z": 0.0 }, Vector3(0.0, 0.0, 1.0))
+	var in_cone: Dictionary = ps._fe_list[0]
+	var behind: Dictionary = ps._fe_list[1]
+	_ck(bool(in_cone.get("revealed", false)),
+		"in-cone fake echo confirms within 1.3 s (inverted/sign-flipped cone would not)")
+	_ck(not bool(behind.get("revealed", false)),
+		"behind-target fake echo does NOT confirm (inverted cone would reveal it)")
+
+func _probe_salvo() -> void:
+	var st := {
+		"player": { "x": 0.0, "y": 0.0, "z": 0.0, "msl": 5, "alive": true },
+		"f": Vector3(0.0, 0.0, -1.0), "r": Vector3(1.0, 0.0, 0.0),
+		"missiles": [],
+	}
+	var spawned: Array = Weapons.fire_missile(st, null)
+	_ck(spawned.size() == 2,
+		"salvo fires MSL_PER_VOLLEY=2 (off-by-one n-1 would fire 1, got %d)" % spawned.size())
+	if spawned.size() == 2:
+		var m0: Dictionary = spawned[0]
+		var m1: Dictionary = spawned[1]
+		_ck(float(m0.x) < float(m1.x),
+			"left missile at -lateral, right at +lateral (sign flip swaps, got %.1f vs %.1f)"
+					% [float(m0.x), float(m1.x)])
+
+func _probe_rows_cap() -> void:
+	var bus := RadioBus.new()
+	bus.push("HQ", "alpha", "warn")
+	bus.push("HQ", "bravo", "warn")
+	bus.push("HQ", "charlie", "warn")
+	bus.push("HQ", "delta", "warn")
+	bus.tick(0.016)
+	_ck(bus.rows.size() <= 3,
+		"on-screen rows capped at MAX_ROWS=3 (off-by-one 4 would show 4, got %d)" % bus.rows.size())
+	bus.free()
+
+func _probe_muzzle_sign() -> void:
+	var mz: Dictionary = Facilities.ciws_muzzle_world(
+		{ "x": 0.0, "y": 0.0, "z": 0.0, "yaw": PI / 2.0, "pitch": 0.0 })
+	_ck(float(mz.x) < 0.0,
+		"muzzle lateral offset sign follows -sin(yaw) (flipped sign gives +x, got %.1f)"
+				% float(mz.x))
 
 func _probe_lod_tier() -> void:
 	var tier: int = EnemyManagerS._lod_tier(11500.0)
 	_ck(tier == 1,
 		"LOD tier at 11500 m is 1 (inside LOD_T2_NEAR=12000; mutated 11000 gives 2, got %d)" % tier)
+	# off-by-one class: exact LOD_T1 boundary 5000 (mutated 5001 would give tier 0).
+	var tier1b: int = EnemyManagerS._lod_tier(5000.0)
+	_ck(tier1b == 1,
+		"LOD tier at exactly 5000 m is 1 (off-by-one 5001 would give 0, got %d)" % tier1b)
 
 func _init() -> void:
 	_probe_guidance()
@@ -275,5 +388,11 @@ func _init() -> void:
 	_probe_scan_frac()
 	_probe_wrap_half()
 	_probe_lod_tier()
+	_probe_terminal_boost()
+	_probe_peaceful()
+	_probe_pod_cone()
+	_probe_salvo()
+	_probe_rows_cap()
+	_probe_muzzle_sign()
 	print("boundary_probe_test: ", _fails, " failure(s)")
 	quit(0 if _fails == 0 else 1)

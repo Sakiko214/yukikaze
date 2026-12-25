@@ -10,6 +10,10 @@ Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本
 - **引擎钉**：Godot 4.8-stable（便携 exe + sha256 见 Engine pin 节）。
 - **可玩模式**：标题屏 + 3  playable 模式 recon / faf / banshee（title_ui → mission_flow →
   integration_glue；W9/W10-W17 全接线）。
+- **Windows QoL（已验证）**：F11 / Alt+Enter 全屏切换（main.gd `_toggle_fullscreen`，8ddc6f3；
+  退全屏还原窗口尺寸/位置；全屏中 UI 经 CANVAS_ITEMS stretch 随分辨率缩放）；标题分辨率
+  选择器五档 + ConfigFile 持久化（T25）；`YUKIKAZE_LOWSPEC=1` 低配开关。详见下文
+  Windows-UX / WINDOWS QoL 节。
 - **测试套件**：41 个 `*_test.gd`（`ls godot/tests/*_test.gd | wc -l` = 41；+window_size_test
   1c752e0、+presentation_interaction_test bf6df24、+boundary_probe_test 2608541 覆盖缺口闭合、
   7dc534f 扩展变异电池）；scene_test 26 断言（TL-baseline/TL-low/TL-low-em 997b506、
@@ -2044,3 +2048,15 @@ photo/demo 日志）延后给 main.gd 所有者（yuki lane）处理；本单元
   scanT=1.8 → 0.9 非钳制 1.0（SCAN_TIME 2.0/1.6 判别，pod.on=true 门）；wrap HALF 23700
   不回绕（24000/23500 判别）；_lod_tier(11500)=1（LOD_T2 12000/11000 判别）。
 - 全电池复跑（原 7 + 扩展 8 = 15 变异）全抓；未变异代码 0 failures、0 泄漏警告。
+
+## 变异类别扩展（逻辑翻转/差一/符号错误收尾，test 提交）
+- 第三轮变异（throwaway @ 2ef950a + --import；12 变异 = 3 类 × 4 模块）全抓 12/12：
+  逻辑翻转 I1 weapons 末段条件反演 / I2 enemy_ai peaceful 门反演 / I3 pod_scan 锥内反演 /
+  I4 facilities ciws alive 反演；差一 O1 weapons 齐射 n-1 / O2 radio MAX_ROWS 3→4 /
+  O3 enemy_manager LOD_T1 5000→5001 / O4 world_wrap HALF 24000→24001；
+  符号 S1 enemy_ai lead 项符号 / S2 weapons 侧向符号 / S3 pod_scan dot 符号 /
+  S4 facilities 炮口侧偏符号。
+- 新探针（boundary_probe_test.gd）：末段增援参考积分对照（term 开关）、peaceful 驻留 ingress、
+  pod 锥内/背向确认对照、齐射计数+侧向次序、rows 上限、炮口侧偏符号；并扩展 lead 符号、
+  LOD_T1/HALF 精确边界断言。_ref_angle 增加 hit-stop 复现（update_missiles 命中移除语义）。
+- 有效性总账：常量/比较轮 15/15 + 类别轮 12/12 = 27/27 全抓；有效性故事跨变异类型闭合。
