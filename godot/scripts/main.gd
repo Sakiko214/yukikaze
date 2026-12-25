@@ -45,6 +45,8 @@ const TouchStickCls := preload("res://scripts/input/touch_stick.gd")
 const WorldTextsCls := preload("res://scripts/game/world_texts.gd")
 const MouseAimLawCls := preload("res://scripts/game/mouse_aim_law.gd")
 const FacilitiesCls := preload("res://scripts/world/facilities.gd")
+const LowSpecCls := preload("res://scripts/game/low_spec.gd")
+const EnemyModelCls := preload("res://scripts/model/enemy_model.gd")
 # W18：导出 exe 性能钩子——与 tools/perf_harness.gd（yuki-audit 所有，勿改）同构：
 # fps = ΔEngine.get_frames_drawn()/Δt（每秒采样，首秒 boot 间隔不计）；primitives =
 # 可见 MeshInstance3D 网格三角形和（mesh 级缓存，树内可见上界，无视锥剔除）；
@@ -69,6 +71,14 @@ var _noterrain := false
 var _cam_top := false
 var _prodbox := false
 var _cull_test := false
+# 低配模式（LowSpecMode 配置半 d4ddd6f；应用半 = 本文件）：
+#   YUKIKAZE_LOWSPEC=1/true → content_scale 0.6 / terrain 65 / perfLevel floor 1 /
+#   cull 15km / LOD 粗一档；缺省 → W16a/W16b 基线（行为与现状逐位一致）。
+var _lowspec_cfg: Dictionary = {}
+var _lowspec_active := false
+var _lowspec_perf_floor := 0
+var _lowspec_cull := 20000.0
+var _lowspec_lod_bias := 0
 var _demo := 0                           # 1=飞行演示；2=战斗演示（枪/锁/弹/热诱弹脚本序列）
 var _demo_t := 0.0
 var _d2_locked := false
@@ -183,7 +193,28 @@ var _sky: MeshInstance3D
 var _sky_state := {"t": 0.0}
 
 func _ready() -> void:
-	_parse_shot_args(OS.get_cmdline_user_args(), OS.get_environment("YUKIKAZE_TERRAIN_GRID"))
+	# 低配模式应用（handoff 步骤 1-3）：配置读取 → viewport 缩放 → terrain 网格喂入。
+	# 基线（LOWSPEC 缺省）：cfg 全默认值 → viewport 不触碰、grid_env 不变 → 行为逐位同现状。
+	_lowspec_cfg = LowSpecCls.from_env()
+	_lowspec_active = int(_lowspec_cfg.get("content_scale_mode", 0)) == 2 \
+		or int(_lowspec_cfg.get("terrain_grid", GRID_DEFAULT)) != GRID_DEFAULT \
+		or int(_lowspec_cfg.get("perf_level_target", 0)) >= 1 \
+		or float(_lowspec_cfg.get("cull_dist_scale", 1.0)) < 1.0 \
+		or int(_lowspec_cfg.get("lod_bias", 0)) >= 1
+	_lowspec_perf_floor = int(_lowspec_cfg.get("perf_level_target", 0))
+	_lowspec_cull = LowSpecCls.cull_dist(_lowspec_cfg)
+	_lowspec_lod_bias = int(_lowspec_cfg.get("lod_bias", 0))
+	if int(_lowspec_cfg.get("content_scale_mode", 0)) == 2:
+		var root_w := get_tree().root
+		var ws := DisplayServer.window_get_size()
+		var lsf := float(_lowspec_cfg.get("content_scale_factor", 1.0))
+		root_w.content_scale_mode = 2          # CONTENT_SCALE_MODE_VIEWPORT（a9a593c 实证枚举）
+		root_w.content_scale_factor = lsf
+		root_w.content_scale_size = Vector2i(int(float(ws.x) * lsf), int(float(ws.y) * lsf))
+	var grid_env := OS.get_environment("YUKIKAZE_TERRAIN_GRID")
+	if grid_env == "" and int(_lowspec_cfg.get("terrain_grid", GRID_DEFAULT)) != GRID_DEFAULT:
+		grid_env = str(int(_lowspec_cfg.get("terrain_grid", GRID_DEFAULT)))
+	_parse_shot_args(OS.get_cmdline_user_args(), grid_env)
 	_setup_title()
 	if _perf_enabled_arg or OS.get_environment("YUKIKAZE_PERF") == "1":
 		_perf_active = true
@@ -976,7 +1007,10 @@ func _step_flight(delta: float) -> void:
 		var pp16: Dictionary = _combat.st["player"]
 		FacilitiesCls.set_visual_alive(_fac_root, facs16)
 		FacilitiesCls.cull_visuals(_fac_root, facs16, Vector3(
-			float(pp16.get("x", 0.0)), float(pp16.get("y", 0.0)), float(pp16.get("z", 0.0))))
+			float(pp16.get("x", 0.0)), float(pp16.get("y", 0.0)), float(pp16.get("z", 0.0))),
+			_lowspec_cull)
+	# 低配模式敌机后处理（handoff 步骤 5-6：cull 外界随动 + LOD 粗化；enemy_manager 只读）
+	_lowspec_apply_em()
 	# ---- G1/W12：世界文字 life 律/上浮/过期 ----
 	WorldTextsCls.tick(_combat.st, delta)
 	# ---- W11：教程/异常体/路锚逐帧 ----
@@ -984,6 +1018,59 @@ func _step_flight(delta: float) -> void:
 		_photo_events(_tut.tutorial_tick(_combat.st, delta))
 		_photo_events(_tut.update_anomalies(_combat.st, delta))
 		_photo_events(_tut.update_road_anchor(_combat.st, delta))
+
+## 低配模式敌机视觉后处理（main.gd 应用半——enemy_manager.gd 只读）：
+##   cull：超 _lowspec_cull（低配 15km）节点隐藏 + 光束隐藏（manager 20km 外界随动，
+##   W16b 可见性切换纪律复用：节点留池仅 visible 切换）；
+##   LOD：manager 真档位 _lod + _lowspec_lod_bias 粗化（t2 封顶 clamp）→ lod_part 网格
+##   重应用（_lod_applied 跟踪防重复赋值；manager 迟滞作用于真档位，不互相干扰）。
+func _lowspec_apply_em() -> void:
+	if _em == null or not _lowspec_active:
+		return
+	var pp_ref: Dictionary = _em.st.get("player", {})
+	var pp_x := float(pp_ref.get("x", 0.0))
+	var pp_y := float(pp_ref.get("y", 0.0))
+	var pp_z := float(pp_ref.get("z", 0.0))
+	var vid_ent := {}
+	for gk in ["enemies", "friendlies"]:
+		for ent_v in _em.st.get(gk, []):
+			var ed: Dictionary = ent_v
+			if bool(ed.get("alive", true)) and ed.has("_vid"):
+				vid_ent[int(ed["_vid"])] = ed
+	var cull_sq := _lowspec_cull * _lowspec_cull
+	for a_v in _em._active:
+		var a: Dictionary = a_v
+		var ent: Dictionary = vid_ent.get(int(a.get("owner", -1)), {})
+		if ent.is_empty():
+			continue
+		var node: Node3D = a.get("node", null)
+		if node == null:
+			continue
+		var ex := float(ent.get("x", 0.0)) - pp_x
+		var ey := float(ent.get("y", 0.0)) - pp_y
+		var ez := float(ent.get("z", 0.0)) - pp_z
+		if ex * ex + ey * ey + ez * ez > cull_sq:
+			node.visible = false
+			var vid_c := int(a.get("owner", -1))
+			if _em._beam_nodes.has(vid_c):
+				(_em._beam_nodes[vid_c] as MeshInstance3D).visible = false
+			continue
+		if _lowspec_lod_bias <= 0:
+			continue
+		var cur := int(a.get("_lod", -1))
+		if cur < 0:
+			continue
+		var biased := clampi(cur + _lowspec_lod_bias, 0, 2)
+		if biased == int(a.get("_lod_applied", -1)):
+			continue
+		a["_lod_applied"] = biased
+		var body := node.get_node_or_null("model_body") as MeshInstance3D
+		if body == null:
+			continue
+		var part := EnemyModelCls.lod_part(String(a.get("vtype", "delta")), biased)
+		body.mesh = part.mesh
+		var s := float(part.s)
+		body.scale = Vector3(s, s, s) if s < 1.0 else Vector3.ONE
 
 func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: float) -> void:
 	var p: Dictionary = _combat.st["player"]
@@ -1158,6 +1245,7 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 	var perf_level := 2
 	if _fps_avg >= 34.0:
 		perf_level = 1 if _fps_avg < 48.0 else 0
+	perf_level = maxi(perf_level, _lowspec_perf_floor)   # 低配 floor（max 律，handoff 步骤 4）
 	if _awacs_node != null:
 		if _awacs_radar == null:
 			_awacs_radar = _awacs_node.find_child(AwacsModelCls.RADAR_SPIN_NAME, true, false)

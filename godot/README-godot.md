@@ -1709,3 +1709,34 @@ JAVA_HOME/PATH）；② Android SDK cmdline-tools → `sdkmanager "platform-tool
 **真机安装/运行**：USB 调试开启后 `adb install -r yukikaze-android.apk`；或
 APK 直传（文件分享/Google Play 私有测试轨）。运行后按 W23 手势规程验证：左半屏
 拖=虚拟摇杆、右半屏点按=开火、双指=连发保持、摇杆+开火并行、屏心点按不动姿态。
+
+## LOW-SPEC 接线（main.gd 应用半 / YUKIKAZE_LOWSPEC 开关生效）
+
+LowSpecMode（d4ddd6f）配置半的 main.gd 应用半——6 步 handoff 全部落地：
+1. `_ready`：`_lowspec_cfg = LowSpecCls.from_env()`（YUKIKAZE_LOWSPEC + 可选
+   YUKIKAZE_LOWSPEC_SCALE）；`_lowspec_active` 由 cfg 偏离基线判定。
+2. viewport：mode==2 时 content_scale_mode=2 + factor + 显式 css=窗口×factor
+   （a9a593c 实证：factor 不自动推算 css）。基线不触碰 → 行为逐位同现状。
+3. terrain grid：cfg.terrain_grid≠129 且无 env/命令行覆盖时喂入
+   YUKIKAZE_TERRAIN_GRID 同律（优先级：命令行 > env > cfg）。
+4. 喷焰：`perf_level = max(运行时, _lowspec_perf_floor)`（_p2d_post_tick）。
+5. 剔除：facilities.cull_visuals 第 4 参 = `_lowspec_cull`（15km）；敌机 cull 外界
+   随动 = `_lowspec_apply_em()` 后处理（enemy_manager 只读——超 15km 节点+光束隐藏，
+   W16b 可见性切换纪律复用）。
+6. 敌机 LOD：manager 真档位 `_lod` + `_lowspec_lod_bias` 粗化（clampi 0..2 封顶）→
+   EnemyModel.lod_part 网格重应用（`_lod_applied` 跟踪防重复赋值；manager 迟滞作用于
+   真档位，不互相干扰）。
+
+**回归验证**：基线（LOWSPEC 缺省）scene_test TL-baseline 中性断言（mode 0/grid 129/
+floor 0/cull 20000/bias 0）+ 全 38 套件绿。低配（=1）TL-low/TL-low-em：viewport 0.6/
+grid 65/floor 1/cull 15000/bias 1 + synth 敌机 LOD 0→1 + 16km cull override。
+
+**窗口化低配截图**（YUKIKAZE_LOWSPEC=1 + DEMO=4 + YUKIKAZE_SHOT 用户参数）：渲染正常
+——HUD/雷达/目标框/地形齐全；地形 65² 网格面片明显更粗（低配网格生效）；0.6 上采样
+轻微软化（预期）。
+
+**perf 对照**（recon，vulkan，vsync off，10s，1280×720）：低配 primitives **18908 vs
+基线 43971（−57%**，terrain 65² 削减主导）；visible_instances 390 vs 414（−6%，15km
+cull 生效）；fps 743.8 vs 805.2（−7.6%，±10% 噪声带内——0.6 上采样合成开销；与
+a9a593c「draw-call bound、缩放弱杠杆」结论一致：真实收益在 triangles/instances 削减，
+非 fps）。

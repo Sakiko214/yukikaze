@@ -6,8 +6,12 @@ extends SceneTree
 #   T1 地形网格顶点/三角形计数 = 2·N²·3 非索引（N=YUKIKAZE_TERRAIN_GRID 或默认 352）
 #   T2 SkyDome + SeaClouds（26 Sprite3D）节点存在
 #   T3 截图钩子参数解析（伪参数注入）：路径/帧数/默认 90/网格覆盖
+#   TL 低配模式（YUKIKAZE_LOWSPEC）：基线实例中性（mode 0/grid 129/floor 0/cull 20km/
+#   bias 0）+ 低配实例（viewport 0.6/grid 65/floor 1/cull 15km/bias 1）+ 后处理通
+#   （synth 敌机 LOD 0→1 粗化 + 16km cull override）
 # exit 0 iff all pass。
 const MainScene := preload("res://scenes/main.tscn")
+const EnemyModelTL := preload("res://scripts/model/enemy_model.gd")
 const IG := preload("res://scripts/game/integration_glue.gd")
 const PhotoObsR := 90.0
 const TerrainClsT := preload("res://scripts/flight/terrain.gd")
@@ -533,12 +537,110 @@ func _run_tests() -> void:
 						for i in 3:
 							await process_frame
 						_pass("T21 (merged facility visuals + destroy hide + 20km cull)")
+	# ---- TL：低配模式（YUKIKAZE_LOWSPEC）双实例验证 ----
+	# 基线实例（LOWSPEC 缺省）：配置全默认 → viewport 不触碰 / grid 129 / floor 0 /
+	# cull 20000 / bias 0（行为与现状逐位一致）
+	OS.set_environment("YUKIKAZE_LOWSPEC", "")
+	OS.set_environment("YUKIKAZE_LOWSPEC_SCALE", "")
+	var main_lb: Node = MainScene.instantiate()
+	root.add_child(main_lb)
+	await process_frame
+	await process_frame
+	if int(root.content_scale_mode) != 0 or int(main_lb._grid_n) != 129 \
+			or bool(main_lb._lowspec_active) \
+			or int(main_lb._lowspec_perf_floor) != 0 \
+			or absf(float(main_lb._lowspec_cull) - 20000.0) > 1e-9 \
+			or int(main_lb._lowspec_lod_bias) != 0:
+		_fail("TL-baseline", "not neutral: mode=%d grid=%d active=%s floor=%d cull=%f bias=%d" % [
+			int(root.content_scale_mode), int(main_lb._grid_n), str(main_lb._lowspec_active),
+			int(main_lb._lowspec_perf_floor), float(main_lb._lowspec_cull),
+			int(main_lb._lowspec_lod_bias)])
+	else:
+		_pass("TL-baseline (LOWSPEC absent → mode 0 / grid 129 / floor 0 / cull 20000 / bias 0)")
+	root.remove_child(main_lb)
+	main_lb.free()
+	# 低配实例（LOWSPEC=1）：viewport 0.6 / grid 65 / floor 1 / cull 15km / bias 1
+	OS.set_environment("YUKIKAZE_LOWSPEC", "1")
+	var main_ls: Node = MainScene.instantiate()
+	root.add_child(main_ls)
+	await process_frame
+	await process_frame
+	var ws_ls := DisplayServer.window_get_size()
+	var expect_css := Vector2i(int(float(ws_ls.x) * 0.6), int(float(ws_ls.y) * 0.6))
+	if int(root.content_scale_mode) != 2 or absf(float(root.content_scale_factor) - 0.6) > 1e-6 \
+			or root.content_scale_size != expect_css \
+			or int(main_ls._grid_n) != 65 or not bool(main_ls._lowspec_active) \
+			or int(main_ls._lowspec_perf_floor) != 1 \
+			or absf(float(main_ls._lowspec_cull) - 15000.0) > 1e-9 \
+			or int(main_ls._lowspec_lod_bias) != 1:
+		_fail("TL-low", "low-spec values wrong: mode=%d factor=%f css=%s expect=%s grid=%d floor=%d cull=%f bias=%d" % [
+			int(root.content_scale_mode), float(root.content_scale_factor),
+			str(root.content_scale_size), str(expect_css), int(main_ls._grid_n),
+			int(main_ls._lowspec_perf_floor), float(main_ls._lowspec_cull),
+			int(main_ls._lowspec_lod_bias)])
+	else:
+		_pass("TL-low (viewport 0.6 / grid 65 / floor 1 / cull 15000 / bias 1)")
+	# 后处理通功能验证：synth 敌机——3km 内 LOD 0→1 粗化（t2 封顶律）+ 16km cull override
+	# （manager 20km 外界会保持可见 → 低配 15km 隐藏）
+	main_ls._on_mode_start("recon", false)
+	for i in 3:
+		await process_frame
+	var em_ls: Node = main_ls._em
+	if em_ls == null or not em_ls.st.has("player"):
+		_fail("TL-low-em", "em/player missing after mode start")
+	else:
+		var pl_ls: Dictionary = em_ls.st["player"]
+		var pp_ls := Vector3(float(pl_ls.get("x", 0.0)), float(pl_ls.get("y", 0.0)), float(pl_ls.get("z", 0.0)))
+		var sn1 := Node3D.new()
+		var sb1 := MeshInstance3D.new()
+		sb1.name = "model_body"
+		sn1.add_child(sb1)
+		em_ls.st["enemies"].append({"_vid": 999991, "x": pp_ls.x + 3000.0, "y": pp_ls.y,
+			"z": pp_ls.z, "alive": true, "type": "delta", "ai": "none", "spd": 250.0})
+		em_ls._active.append({"node": sn1, "owner": 999991, "kind": "enemies",
+			"vtype": "delta", "_lod": 0, "_lod_applied": -1})
+		var sn2 := Node3D.new()
+		sn2.visible = true
+		em_ls.st["enemies"].append({"_vid": 999992, "x": pp_ls.x, "y": pp_ls.y,
+			"z": pp_ls.z + 16000.0, "alive": true, "type": "delta", "ai": "none", "spd": 250.0})
+		em_ls._active.append({"node": sn2, "owner": 999992, "kind": "enemies",
+			"vtype": "delta", "_lod": 2, "_lod_applied": 2})
+		main_ls._lowspec_apply_em()
+		var a1: Dictionary = {}
+		var a2: Dictionary = {}
+		for av in em_ls._active:
+			var avd: Dictionary = av
+			if int(avd.get("owner", 0)) == 999991:
+				a1 = avd
+			elif int(avd.get("owner", 0)) == 999992:
+				a2 = avd
+		var lod_ok := int(a1.get("_lod_applied", -1)) == 1
+		var mesh_ok := sb1.mesh == (EnemyModelTL.lod_part("delta", 1).mesh as Mesh)
+		var cull_ok := not sn2.visible and int(a2.get("_lod_applied", -1)) == 2
+		# 清理 synth（st 实体 + _active 条目 + 节点）
+		for vid_rm in [999991, 999992]:
+			var rl: Array = em_ls.st["enemies"]
+			for i in range(rl.size() - 1, -1, -1):
+				if int((rl[i] as Dictionary).get("_vid", 0)) == vid_rm:
+					rl.remove_at(i)
+			for i in range(em_ls._active.size() - 1, -1, -1):
+				if int((em_ls._active[i] as Dictionary).get("owner", 0)) == vid_rm:
+					em_ls._active.remove_at(i)
+		sn1.free()
+		sn2.free()
+		if lod_ok and mesh_ok and cull_ok:
+			_pass("TL-low-em (LOD 0→1 biased + mesh applied + 16km cull override)")
+		else:
+			_fail("TL-low-em", "lod=%s mesh=%s cull=%s" % [str(lod_ok), str(mesh_ok), str(cull_ok)])
+	OS.set_environment("YUKIKAZE_LOWSPEC", "")
+	root.remove_child(main_ls)
+	main_ls.free()
 	# harness false-green guard
-	if results.size() != 21:
+	if results.size() != 24:
 		failures += 1
-		print("FAIL harness: only %d/7 tests recorded: %s" % [results.size(), str(results)])
+		print("FAIL harness: only %d tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (21 tests)")
+		print("ALL PASS (24 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)
