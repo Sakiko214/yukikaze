@@ -1428,3 +1428,32 @@ visible_instances_avg 422（perf_editor_recon.json，已读验）。
 
 **验证**：check-only 清；36/36 套件全绿（含 enemy_parity——yuki-input 0b0e5f4 /
 yuki-audit 08f7a26 已落地，无新增失败）；--headless --quit exit 0；--import 零告警。
+
+## W16b 性能缓解：设施合并 + 敌机距离剔除
+- **设施合并**（scripts/world/facilities.gd）：`build_facility_visuals(facs)` 每设施一个
+  合并桶网格（`GeometryHelpers.build_bucket_mesh`，df2f807 CIWS 按材质合并先例）替代逐
+  primitive 节点；`set_visual_alive`/`cull_visuals` 以可见性切换隐藏死/超距设施（不 free）。
+  **活接线 handoff**：main.gd 内联 per-facility BoxMesh 循环（~519-534）归 yuki-unity-probe，
+  本单元未动；owner 替换为 `build_facility_visuals` + `register_visual(root)` + 每帧
+  `set_visual_alive`/`cull_visuals` 即得 13→13 单 surface 合并网格（面数不变、节点/材质减半）。
+- **敌机距离剔除**（scripts/game/enemy_manager.gd）：`CULL_DIST=20000`（米）。超距敌机/友机
+  池化视觉节点 `visible=false` 并跳过位姿/光束同步（节点留池，回收路径不变）；阈内恢复可见。
+  阈值依据：敌机轮廓默认 FOV 下 >~15km 已亚像素；20km 取任务书示例值；上游可见性切换纪律
+  （index.html 1842 设施 obj.visible、1935-1962 子弹池）复用；AI/锁定（≤50km）不受影响；
+  异象世界锚定、数量少，不剔除。
+- **测试**（tests/facility_cull_test.gd）：(a) 一设施一合并网格（子节点数==设施数、单 surface）；
+  (b) 死设施隐藏其合并网格、活设施保持可见；(c) 设施剔除远/近；(d) 敌机剔除超距 visible=false、
+  阈内 visible=true。
+- **前后对照**（perf_harness 10s 窗口；基线生成距离 <20km 故基线窗无剔除触发，剔除效果以
+  探针验证：recon t=6s 敌机 +30km → visible 1→0，移回 → 1）：
+
+  | 模式 | vis 前 | vis 后 | primitives 前 | primitives 后 | fps_avg 前/后 |
+  |---|---|---|---|---|---|
+  | title | 1 | 1 | 0 | 0 | 59.7 / 59.8 |
+  | recon | 422 | 422 | 43935 | 43935 | 59.3 / 60.0 |
+  | faf | 321 | 320 | 39735 | 39697 | 59.9 / 59.6 |
+  | banshee | 433 | 433 | 56315 | 56315 | 59.9 / 59.6 |
+
+  fps 保持 ~60（vsync 上限）；faf 的 −1/−38 为生成节奏抖动。剔除的可见实例收益在敌机
+  超 20km 时生效（探针 + 测试 (d) 验证）。
+- 验证：--check-only 干净；35/35 套件绿（含新测试）；--headless --import 零警告。

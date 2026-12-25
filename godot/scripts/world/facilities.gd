@@ -9,6 +9,8 @@
 class_name Facilities
 extends RefCounted
 
+const GeometryHelpers := preload("res://scripts/model/geometry_helpers.gd")
+
 const FAC_PALETTE := {
 	"FAF": {
 		"iron": 0x6f7a85, "ironLight": 0x919ca6, "ironDark": 0x4f5a66, "slate": 0x424c58,
@@ -621,3 +623,61 @@ static func init_ciws(terrain_fn: Callable, af_x: float, af_z: float) -> Array:
 			"yaw": 0.6, "pitch": 0.20, "muzzle": { "x": 0.0, "y": 0.0, "z": 0.0 }, "state": "SEARCH",
 		})
 	return ents
+
+# == W16b 设施视觉合并（df2f807 CIWS 按材质合并先例；GeometryHelpers.build_bucket_mesh） ==
+# 每设施一个合并桶网格（单 surface）替代逐 primitive 节点；死/剔除设施隐藏合并网格
+# （可见性切换，不 free）。活接线 handoff：main.gd owner 将内联 per-facility BoxMesh 循环
+# （main.gd ~519-534）替换为 build_facility_visuals + register_visual(root) + 每帧
+# set_visual_alive/cull_visuals（本单元 main.gd 归 yuki-unity-probe，未动）。
+const FAC_VIS_SIZES := {
+	"radar": Vector3(48, 49, 48), "jammer": Vector3(20, 77, 20), "sam": Vector3(20, 10, 20),
+	"comm": Vector3(20, 44, 20), "bunker": Vector3(20, 14, 20),
+}
+const FAC_VIS_COLS := {"FAF": Color(0.44, 0.48, 0.52), "JAM": Color(0.24, 0.19, 0.22)}
+const FAC_VIS_DEFAULT_COL := Color(0.4, 0.4, 0.4)
+const FAC_CULL_DIST := 20000.0
+
+# 盒 primitive 12 三角形（CCW 外法线，y-up）；局部坐标（中心原点）。
+static func _fac_box_tris(out: Array, s: Vector3) -> void:
+	var h := s * 0.5
+	var p := [
+		Vector3(-h.x, -h.y, -h.z), Vector3(h.x, -h.y, -h.z), Vector3(h.x, -h.y, h.z), Vector3(-h.x, -h.y, h.z),
+		Vector3(-h.x, h.y, -h.z), Vector3(h.x, h.y, -h.z), Vector3(h.x, h.y, h.z), Vector3(-h.x, h.y, h.z),
+	]
+	for t in [
+		[0, 2, 3], [0, 1, 2], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1],
+		[3, 2, 6], [3, 6, 7], [0, 3, 7], [0, 7, 4], [1, 6, 2], [1, 5, 6],
+	]:
+		out.append([p[int(t[0])], p[int(t[1])], p[int(t[2])]])
+
+# 每设施一个合并网格（子节点序 == facs 序，名 "fac_<i>"）。
+static func build_facility_visuals(facs: Array) -> Node3D:
+	var root := Node3D.new()
+	root.name = "FacilityVisuals"
+	for i in range(facs.size()):
+		var f: Dictionary = facs[i]
+		var tris: Array = []
+		_fac_box_tris(tris, FAC_VIS_SIZES.get(String(f.get("kind", "")), Vector3(20, 20, 20)))
+		var mi := MeshInstance3D.new()
+		mi.name = "fac_%d" % i
+		mi.mesh = GeometryHelpers.build_bucket_mesh(tris)
+		var mm := StandardMaterial3D.new()
+		mm.albedo_color = FAC_VIS_COLS.get(String(f.get("faction", "")), FAC_VIS_DEFAULT_COL)
+		mi.material_override = mm
+		mi.position = Vector3(float(f.get("x", 0.0)), float(f.get("y", 0.0)), float(f.get("z", 0.0)))
+		root.add_child(mi)
+	return root
+
+# 死/destroyed 设施隐藏其合并网格（可见性切换；活设施恢复可见）。
+static func set_visual_alive(root: Node3D, facs: Array) -> void:
+	for i in range(mini(root.get_child_count(), facs.size())):
+		var f: Dictionary = facs[i]
+		root.get_child(i).visible = bool(f.get("alive", true)) and not bool(f.get("destroyed", false))
+
+# 距离剔除 + 存活过滤：player 位置外 FAC_CULL_DIST 或已死 → 隐藏。
+static func cull_visuals(root: Node3D, facs: Array, player: Vector3, cull_dist: float = FAC_CULL_DIST) -> void:
+	for i in range(mini(root.get_child_count(), facs.size())):
+		var f: Dictionary = facs[i]
+		var alive := bool(f.get("alive", true)) and not bool(f.get("destroyed", false))
+		var d := Vector3(float(f.get("x", 0.0)), float(f.get("y", 0.0)), float(f.get("z", 0.0))) - player
+		root.get_child(i).visible = alive and d.length_squared() <= cull_dist * cull_dist

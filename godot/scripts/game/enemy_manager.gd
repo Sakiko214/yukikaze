@@ -31,6 +31,10 @@ const EnemyAI := preload("res://scripts/ai/enemy_ai.gd")
 
 const VALID_TYPES := ["delta", "diamond", "crystal", "elite", "faf", "anomaly", "ew", "swarm", "dk", "mimic"]
 const BEAM_COLOR := Color(1.0, 0.227, 0.227, 0.85)      # 0xff3a3a α0.85（dkBeamMat）
+# W16b 敌机/友机视觉距离剔除阈值（米）：>~15km 敌机轮廓已亚像素（默认 FOV），
+# 20km 取任务书示例值；仅隐藏池化视觉节点，AI/锁定（≤50km）不受影响。
+const CULL_DIST := 20000.0
+const CULL_DIST_SQ := CULL_DIST * CULL_DIST
 
 var st: Dictionary = {}
 var _pools: Dictionary = {}                # visual type → Array[Node3D]（free）
@@ -182,6 +186,11 @@ func _entity_pose(ent: Dictionary) -> Quaternion:
 
 func _sync_visuals(delta: float) -> void:
 	var alive_vids := {}
+	# W16b 距离剔除参照点（player 位置，set_player 镜像）。
+	var pp_ref: Dictionary = st.get("player", {})
+	var pp_x := float(pp_ref.get("x", 0.0))
+	var pp_y := float(pp_ref.get("y", 0.0))
+	var pp_z := float(pp_ref.get("z", 0.0))
 	# --- enemies / friendlies / anomalies ---
 	var groups := [
 		["enemies", st.get("enemies", [])],
@@ -210,6 +219,19 @@ func _sync_visuals(delta: float) -> void:
 				ed["obj"] = node
 			else:
 				node = entry["node"]
+			# W16b 距离剔除：超 CULL_DIST 隐藏池化视觉节点（仅可见性切换，节点留池；
+			# 跳过位姿/光束同步）。上游可见性切换纪律（index.html 1842 设施 obj.visible、
+			# 1935-1962 子弹池）复用；异象世界锚定、数量少，不剔除。
+			if kind != "anomalies":
+				var ex := float(ed.get("x", 0.0)) - pp_x
+				var ey := float(ed.get("y", 0.0)) - pp_y
+				var ez := float(ed.get("z", 0.0)) - pp_z
+				if ex * ex + ey * ey + ez * ez > CULL_DIST_SQ:
+					node.visible = false
+					if _beam_nodes.has(vid):
+						(_beam_nodes[vid] as MeshInstance3D).visible = false
+					continue
+				node.visible = true
 			_set_node_pos(node, Vector3(float(ed.get("x", 0.0)), float(ed.get("y", 0.0)), float(ed.get("z", 0.0))))
 			if kind == "anomalies":
 				# updateAnomalies（9667）：旋转 + 浮动
