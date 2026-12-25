@@ -56,12 +56,12 @@ const SFX_TABLE := {
 static func noise_samples(seed: int, count: int) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	out.resize(count)
-	var s: int = seed & 0x7FFFFFFF
-	if s == 0:
-		s = 0x2545F491
+	var s0: int = seed & 0x7FFFFFFF
+	if s0 == 0:
+		s0 = 0x2545F491
+	var box := {"s": s0}
 	for i in count:
-		s = (s * 1103515245 + 12345) & 0x7FFFFFFF
-		out[i] = float(s) / float(0x7FFFFFFF) * 2.0 - 1.0
+		out[i] = YukikazeLcg.next(box, 0x2545F491, "s") * 2.0 - 1.0
 	return out
 
 static func _wave(type: String, ph: float) -> float:

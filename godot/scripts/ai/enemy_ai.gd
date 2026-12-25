@@ -160,10 +160,9 @@ static func _rng(st: Dictionary) -> float:
 	var rc: Variant = st.get("rng", null)
 	if rc is Callable:
 		return float((rc as Callable).call())
-	var s: int = int(st.get("_rng_state", 0x2545F491))
-	s = (s * 1103515245 + 12345) & 0x7FFFFFFF
-	st["_rng_state"] = s
-	return float(s) / float(0x7FFFFFFF)
+	# YukikazeLcg fmod 双精度语义（与 weapons/banshee 同律）——共享 st["_rng_state"]
+	# 与 weapons 混合流消解（全 fmod）；缺省种子保留 0x2545F491。
+	return YukikazeLcg.next(st, 0x2545F491)
 
 static func _rand_range(st: Dictionary, lo: float, hi: float) -> float:
 	return lo + _rng(st) * (hi - lo)

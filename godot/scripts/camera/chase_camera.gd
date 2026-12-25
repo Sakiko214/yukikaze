@@ -33,15 +33,14 @@ const FOV_SMOOTH := 4.0
 
 var position := Vector3.ZERO
 var fov := CAM_FOV
-var _rng := 0x2545F491   # LCG 状态（Numerical Recipes 常量）
+var _rng_box := {"s": 0x2545F491}   # LCG 状态（YukikazeLcg fmod 语义）
 
 func _init(seed_value: int = 20261225) -> void:
-	_rng = seed_value & 0x7FFFFFFF
+	_rng_box.s = seed_value & 0x7FFFFFFF
 
 # JS rand(-1,1) = -1 + Math.random()*2 → 可播种 LCG 等价（确定性，测试可复现）
 func _rand_unit() -> float:
-	_rng = (_rng * 1103515245 + 12345) & 0x7FFFFFFF
-	return float(_rng) / float(0x7FFFFFFF) * 2.0 - 1.0
+	return YukikazeLcg.next(_rng_box, 0x2545F491, "s") * 2.0 - 1.0
 
 func update(dt: float, st: Dictionary) -> Dictionary:
 	var q: Quaternion = st.get("quat", Quaternion.IDENTITY)

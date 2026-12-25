@@ -2006,3 +2006,15 @@ fmod 路径：prod=float(s)·1103515245+12345 → fmod(prod,2^31)）。依据：
 **main.gd 延后注记（yuki lane，未编辑）**：9657688 扫查项——未用变量 `_prev_agl`(main.gd:95)
 /`_demo4_started`(:107) 与生产路径常开 print（:344,722,803,833,840,859,862 等 stage/perf/
 photo/demo 日志）延后给 main.gd 所有者（yuki lane）处理；本单元所有权不含 main.gd。
+
+## LCG 统一收尾（finding A+B 闭合，refactor 提交）
+- **委托**：enemy_ai（_rng 缺省支）、sfx_synth（noise_samples）、chase_camera（_rand_unit）
+  三处私有 int64-exact LCG 副本全部委托 `YukikazeLcg`（fmod 双精度语义）——全树无模块
+  再持私有 LCG 副本；缺省种子保留（0x2545F491 / 噪声 seed-0→0x2545F491 / 相机 _init 种子）。
+- **混合流消解（finding B）**：main.gd:774 `_em.attach_state(_combat.st)` 不变；weapons 与
+  enemy_ai 现共用 st["_rng_state"] 且同走 YukikazeLcg fmod——共享计数器为单一一致 fmod 流
+  （原 fmod 写 × int64 步混合消解）。spawn_system:271 经 enemy_ai 间接受益。
+- **测试更新：无需**——改后 40/40 全绿零编辑：enemy_ai_test 缺省路径断言为结构型（非值钉）、
+  audio_test 噪声检查为确定性/种子敏感结构、注入式测试（parity/gen_ref/enemy rng_val）不受影响。
+- 验证：check-only 0 错；全 40 套件绿；--quit 0；--import 0 警告。regression_consistency.md
+  finding A（私有副本）+ B（混合流）闭合。
