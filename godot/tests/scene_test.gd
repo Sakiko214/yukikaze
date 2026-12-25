@@ -492,12 +492,53 @@ func _run_tests() -> void:
 						else:
 							_pass("T20 (F toggle + stick law + frozen + unlock reset)")
 	main._mf_state["mode"] = "recon"
+	# T21 — W16b：设施合并视觉（merged mesh/销毁隐藏/距离剔除）
+	if main._fac_root == null:
+		_fail("T21", "facility visuals root missing")
+	else:
+		var facs21: Array = main._combat.st.get("facilities", [])
+		if main._fac_root.get_child_count() != facs21.size():
+			_fail("T21", "child count %d != facilities %d" % [
+				main._fac_root.get_child_count(), facs21.size()])
+		elif not (main._fac_root.get_child(0).mesh is ArrayMesh):
+			_fail("T21", "facility mesh not merged bucket mesh: %s" %
+				main._fac_root.get_child(0).mesh.get_class())
+		else:
+			facs21[0]["alive"] = false
+			for i in 3:
+				await process_frame
+			if bool(main._fac_root.get_child(0).visible):
+				_fail("T21", "destroyed facility still visible")
+			else:
+				var sx21 := float(facs21[1].get("x", 0.0))
+				var sz21 := float(facs21[1].get("z", 0.0))
+				var pl21: Dictionary = main._combat.st["player"]
+				# 近距：应可见（若原本就超距，先拉近验证可见分支）
+				facs21[1]["x"] = float(pl21.get("x", 0.0)) + 5000.0
+				facs21[1]["z"] = float(pl21.get("z", 0.0))
+				for i in 3:
+					await process_frame
+				if not bool(main._fac_root.get_child(1).visible):
+					_fail("T21", "in-range facility not visible")
+				else:
+					facs21[1]["x"] = float(pl21.get("x", 0.0)) + 30000.0
+					for i in 3:
+						await process_frame
+					if bool(main._fac_root.get_child(1).visible):
+						_fail("T21", "over-distance facility not culled")
+					else:
+						facs21[1]["x"] = sx21
+						facs21[1]["z"] = sz21
+						facs21[0]["alive"] = true
+						for i in 3:
+							await process_frame
+						_pass("T21 (merged facility visuals + destroy hide + 20km cull)")
 	# harness false-green guard
-	if results.size() != 20:
+	if results.size() != 21:
 		failures += 1
 		print("FAIL harness: only %d/7 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (20 tests)")
+		print("ALL PASS (21 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

@@ -44,6 +44,7 @@ const AnomalyTutorialCls := preload("res://scripts/game/anomaly_tutorial.gd")
 const TouchStickCls := preload("res://scripts/input/touch_stick.gd")
 const WorldTextsCls := preload("res://scripts/game/world_texts.gd")
 const MouseAimLawCls := preload("res://scripts/game/mouse_aim_law.gd")
+const FacilitiesCls := preload("res://scripts/world/facilities.gd")
 # W18：导出 exe 性能钩子——与 tools/perf_harness.gd（yuki-audit 所有，勿改）同构：
 # fps = ΔEngine.get_frames_drawn()/Δt（每秒采样，首秒 boot 间隔不计）；primitives =
 # 可见 MeshInstance3D 网格三角形和（mesh 级缓存，树内可见上界，无视锥剔除）；
@@ -159,6 +160,7 @@ var _perf_samples: Array = []
 var _perf_mesh_cache: Dictionary = {}
 var _perf_sampling := false
 
+var _fac_root: Node3D
 var _mouse_delta := Vector2.ZERO
 var _mouse_click := false
 var _perf_enabled_arg := false
@@ -200,6 +202,8 @@ func _ready() -> void:
 				"perf_%s.json" % (_perf_mode if _perf_mode != "" else "game"))
 		if _perf_mode != "" and _perf_mode != "title":
 			call_deferred("_perf_start_mode")
+	if _demo == 1 or _demo == 2 or _demo == 3:
+		_on_mode_start("recon", false)      # DEMO 1/2/3：直入 recon（标题跳过）
 
 func _perf_start_mode() -> void:
 	_on_mode_start(_perf_mode, _perf_mode == "banshee")
@@ -657,23 +661,11 @@ func _setup_glue() -> void:
 	_em.set_terrain(tf)
 	add_child(_em)
 	_glue.em = _em
-	# 设施视觉节点：per-type 简单 primitive（尺寸/阵营色；逻辑 tick 在 glue.tick）
-	var sizes := {"radar": Vector3(48, 49, 48), "jammer": Vector3(20, 77, 20),
-		"sam": Vector3(20, 10, 20), "comm": Vector3(20, 44, 20), "bunker": Vector3(20, 14, 20)}
-	var cols := {"FAF": Color(0.44, 0.48, 0.52), "JAM": Color(0.24, 0.19, 0.22)}
-	for f_v in _glue.fac_data.get("facilities", []):
-		var f: Dictionary = f_v
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = sizes.get(str(f.get("kind", "")), Vector3(20, 20, 20))
-		mi.mesh = bm
-		var mm := StandardMaterial3D.new()
-		mm.albedo_color = cols.get(str(f.get("faction", "")), Color(0.4, 0.4, 0.4))
-		mi.material_override = mm
-		mi.position = Vector3(float(f.get("x", 0.0)), float(f.get("y", 0.0)), float(f.get("z", 0.0)))
-		add_child(mi)
-		# W1：设施视觉节点注册随移（world_shifted 事件平移）
-		_glue.register_visual(mi)
+	# W16b：设施视觉合并 builder（7907b4d）——每设施一个 bucket 合并网格
+	# （替代内联 per-facility BoxMesh 循环）；root 注册随移；逐帧存活/距离剔除。
+	_fac_root = FacilitiesCls.build_facility_visuals(_glue.fac_data.get("facilities", []))
+	add_child(_fac_root)
+	_glue.register_visual(_fac_root)
 	if _clouds_root != null:
 		for c_v in _clouds_root.get_children():
 			var c: Node3D = c_v
@@ -970,6 +962,13 @@ func _step_flight(delta: float) -> void:
 			_camera.global_basis = Basis(camd["quat"])
 			_camera.fov = float(camd["fov"])
 		_photo_events(pev)
+	# ---- W16b：设施视觉存活 + 距离剔除（FAC_CULL_DIST 20km，与敌机 CULL_DIST 同阈）----
+	if _fac_root != null:
+		var facs16: Array = _combat.st.get("facilities", [])
+		var pp16: Dictionary = _combat.st["player"]
+		FacilitiesCls.set_visual_alive(_fac_root, facs16)
+		FacilitiesCls.cull_visuals(_fac_root, facs16, Vector3(
+			float(pp16.get("x", 0.0)), float(pp16.get("y", 0.0)), float(pp16.get("z", 0.0))))
 	# ---- G1/W12：世界文字 life 律/上浮/过期 ----
 	WorldTextsCls.tick(_combat.st, delta)
 	# ---- W11：教程/异常体/路锚逐帧 ----

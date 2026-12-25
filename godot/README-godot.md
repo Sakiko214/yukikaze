@@ -1479,3 +1479,28 @@ yuki-audit 08f7a26 已落地，无新增失败）；--headless --quit exit 0；-
 
 窗体实证：YUKIKAZE_DEMO=4 窗体截图（Temp/d9_shot2.png）——recon HUD/雷达/地形/玩家机体在框，
 渲染管线与 W9 视觉接线无回归。
+
+## W16b live wiring — 设施视觉合并 builder 替换内联循环 (DONE, scene_test 21/21)
+
+**接线**（handoff 7907b4d）：main.gd 内联 per-facility BoxMesh 循环（原 ~519-534）替换为
+`FacilitiesCls.build_facility_visuals(facs)`——每设施一个 bucket 合并网格（fac_&lt;i&gt; 子节点，
+FAC_VIS_SIZES/FAC_VIS_COLS 同源）；root 经 `register_visual` 纳入世界回绕随移；逐帧
+（_p2d_post_tick）`set_visual_alive(root, st["facilities"])` + `cull_visuals(root, facs,
+player_pos)`——FAC_CULL_DIST 20000 与敌机 CULL_DIST（enemy_manager.gd:36）同阈同纪律。
+
+**行为保持**：游戏开始设施视觉出现（合并网格）；销毁隐藏（alive/destroyed 过滤）；
+world_shifted 随移（root 平移）；超距隐藏。T21 断言：child 数 == facilities 数、
+mesh 为 ArrayMesh（合并 bucket，非 BoxMesh）、销毁隐藏、拉近可见/30km 剔除/恢复。
+
+**perf 前后**（recon，windowed RTX Spark N1X，perf_harness 同仪器）：
+- before（W16a 基线表）：fps_avg 59.3 / primitives_avg 43935 / nodes_avg 698 /
+  visible_instances_avg 422。
+- after（W16b，YUKIKAZE_PERF_MODE=recon 8s）：fps_avg 59.88 / primitives_avg 43971 /
+  nodes_avg 699 / visible_instances_avg **414**（−8：超 20km 设施现按剔除纪律隐藏——
+  内联时代恒可见；合并未增加实例数）。+36 三角形 = bucket 网格面数与 12 面 BoxMesh
+  之差；fps 受 vsync 封顶不变。
+
+**回归注记**：W18 性能钩子提交曾误删 _ready 的 DEMO 1/2/3 自动启动 if（本回合截图
+暴露标题滞留），已恢复并重验；36/36 套件全绿、--quit exit 0、--import 零告警；
+DEMO=2 回归截图与基线一致（shot_w16b_recon.png；10.5 km 高度下合并设施网格为
+地平线亚像素尺度，节点级可见性由 T21 与 harness 计数佐证）。
