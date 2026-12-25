@@ -1573,3 +1573,34 @@ W16a 基线在 RTX Spark N1X 真实 GPU 上测得（vsync 封顶 ~60）——本
 - 度量怪癖（沿 W16a）：primitives = ArrayMesh 三角形和（PrimitiveMesh/BoxMesh 无
   surface_get_array_len → 计 0，与 W16a 同律可比）；mode 0 时 content_scale_size 字段
   报告陈旧值（1152×648），实际光栅化尺寸看 viewport_size；mode 2 时光栅化尺寸 = css。
+
+## W23 — 触摸完整会话测试 + 真机验证规程 (DONE, touch_gameplay_test 5/5)
+
+**tests/touch_gameplay_test.gd（新）**：headless SceneTree 全会话模拟（与 scene_test
+T16 同合成 InputEventScreenTouch/ScreenDrag 注入）：
+(a) 左 45% touch-down 设摇杆原点+索引；5px drag 不越 8px dead-zone（杆量保持零）；
+(60,−60) drag → 归一化杆量 → held pitch/roll → flight quat 响应（dot 差 >1e-8）；
+(b) 释放 → _touch_vec 归零、_touch_stick_idx 清除；
+(c) 右开火区单指 fire_count 1 且 p_bullets 生成；双指 2；抬一指 1；全抬 0；
+(d) 左 drag + 右 tap 同会话：杆量与开火独立响应（子弹增量 >0）；
+(e) 屏心（非摇杆区）touch+drag 不动杆量（drag 仅认摇杆索引）。
+exit 0 iff pass。**main.gd 触摸修复**（W23 授权范围）：新增 _touch_stick_idx——
+ScreenDrag 仅摇杆索引驱动杆量；摇杆释放归零杆量（此前任意 drag 均改杆量、释放
+不归零）。
+
+**真机验证规程（Android/iOS）**：
+1. **mobile export preset 现状：不存在**——export_presets.cfg 仅 preset.0 Windows
+   Desktop + preset.1 Linux。补法：Project → Export → Add → Android（iOS 同）；
+   设 package name / keystore debug / min SDK ≥ 24；Godot mobile 需 android SDK +
+   JDK + export templates 安装（`--headless --export-release Android <apk>`）。
+2. 安装后手势清单：① 左半屏按住拖动 = 虚拟摇杆（观察 HUD 姿态/roll 响应与
+   地形相对运动）；② 右半屏点按 = 开火（观察 p_bullets/弹光与通讯行）；
+   ③ 双指同点右半屏 = 连发保持（抬一指不停火）；④ 摇杆按住时右指开火 = 双系统
+   并行；⑤ 屏心点按不应改变飞行姿态。
+3. 观察点：HUD SPD/ALT 与姿态条随摇杆变化；开火时 GUN 计数下降；多指抬起后
+   GUN 恢复；dead-zone 内微动不产生姿态输入。
+4. 无真机时替代：emulator（Android Studio AVD）重放上述手势；或本测试的合成
+   事件回放（已覆盖律层）。
+
+**验证**：touch_gameplay_test 5/5；38/38 套件全绿；--headless --quit exit 0；
+--import 零告警（.uid 随提交入库）。

@@ -146,6 +146,7 @@ var _tut = null
 var _touch = null
 var _touch_origin := Vector2.ZERO
 var _touch_vec := Vector2.ZERO
+var _touch_stick_idx := -1      # W23：摇杆指针索引——drag 仅认该索引；释放归零
 var _pause_layer: CanvasLayer
 var _anom_nodes: Dictionary = {}
 var _road_node: Node3D
@@ -430,14 +431,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		if ev_t.pressed:
 			if ev_t.position.x < vw * 0.45:
 				_touch_origin = ev_t.position      # 左 45% = 虚拟摇杆原点
+				_touch_stick_idx = ev_t.index
 			elif _touch != null:
 				_touch.pointer_down(ev_t.index)    # 右侧 = 开火区（多指集合）
 		else:
 			if _touch != null:
 				_touch.pointer_up(ev_t.index)
+			if ev_t.index == _touch_stick_idx:
+				# W23(b)：摇杆释放 → 杆量归零（held 键随之解除）
+				_touch_vec = Vector2.ZERO
+				_touch_stick_idx = -1
 	if event is InputEventScreenDrag and _touch != null:
 		var ev_d: InputEventScreenDrag = event
-		_touch_vec = _touch.stick_vector(ev_d.position - _touch_origin)
+		# W23(e)：仅摇杆指针的 drag 驱动杆量；其他区域 drag 不动杆
+		if ev_d.index == _touch_stick_idx:
+			_touch_vec = _touch.stick_vector(ev_d.position - _touch_origin)
 
 ## W13：暂停覆盖层（上游 pause UI：继续/主菜单）。
 func _build_pause_ui() -> void:
