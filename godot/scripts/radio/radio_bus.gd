@@ -19,7 +19,6 @@ const ROW_ALPHA_STEP := 0.28
 const LINE_H := 18
 const PAD_X := 12
 const PAD_Y := 9
-const FONT_PX := 12
 const KIND_COLOR := {
 	"warn": "#ff5a5a",
 	"info": "#ffb347",

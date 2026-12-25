@@ -1,6 +1,6 @@
 # integration_glue.gd — P5 最终集成会话胶层：持有每局会话的子系统实例并做每帧 tick。
 # 接线对象（均 committed 或已落地）：PodScan（8b46f0a）、Facilities（1ded2c9）、
-# EnemyManager（WIP 但测试绿 → 接线）、FafMode（c31e249）。Banshee（WIP parse error）→
+# EnemyManager（committed + enemy_parity 绿）、FafMode（c31e249）。Banshee（committed，测试绿）→
 # 标题按钮 "coming online" 注记（main.gd 侧，记录偏差）。World-wrap → defer（记录）。
 # 扫描确认事件 = PodScan.update_scan 返回 {"kind":"intel",...} 且 scan_done 递增。
 extends RefCounted
@@ -21,7 +21,6 @@ var combat_st: Dictionary = {}
 var faf_state: Dictionary = {}
 var faf_active := false
 var demo_enemy: Dictionary = {}   # DEMO=4 脚本靶（静态敌字典）
-var _confirm_pending := false
 var ww = null                     # WorldWrap 实例（W1）
 var wrap_visuals: Array = []      # 视觉节点（设施 mi / 云海 sprite）——world_shifted 随移
 

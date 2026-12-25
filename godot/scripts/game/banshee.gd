@@ -19,7 +19,6 @@ const PART_HP_BASE := 60.0
 const DYING_TIME := 3.2
 const FLAK_RANGE := 11000.0
 const FLAK_SPEED := 700.0
-const FLAK_BULLET := {"r": 14.0, "life": 3.0, "dmg": 6.0}
 const CIWS_RANGE := 5000.0
 const AAM_RANGE := 10000.0
 const AAM_MAX := 8
@@ -31,7 +30,6 @@ const CRUISE_SPEED := 55.0
 const CRUISE_VS := 14.0
 const BG_SPEED := 42.0
 const BG_TURN_BACK := 30000.0
-const E_BULLETS_MAX := 48
 const ANNOUNCE_TEXT := "WARNING // 巨型空中航母 BANSHEE"
 
 const BAN_WING := {

@@ -58,10 +58,6 @@ const MAT_GLASS := 0x122329
 
 const MAT_GLASS_EMISSIVE := 0x0a1a20
 
-const LIGHT_WARM := 0xffa45c
-
-const LIGHT_COOL := 0x8fd8e6
-
 static func _make_material(key: String) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	match key:

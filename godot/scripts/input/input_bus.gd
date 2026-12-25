@@ -19,21 +19,6 @@ extends Node
 
 enum Mode { TITLE, RECON, FAF }
 
-## Empirically resolved on Godot 4.8.stable (Key enum is NOT enumerable via
-## ClassDB — values resolved by direct identifier reference; KEY_BACKQUOTE
-## does not exist, the ` key is KEY_QUOTELEFT=96).
-const KEYCODE_TABLE := {
-	"SHIFT": 4194325, "CTRL": 4194326, "ALT": 4194328, "META": 4194327,
-	"TAB": 4194306, "ESCAPE": 4194305, "SPACE": 32, "ENTER": 4194309,
-	"BACKSPACE": 4194308, "QUOTELEFT": 96, "APOSTROPHE": 39,
-	"MINUS": 45, "EQUAL": 61, "SEMICOLON": 59, "COMMA": 44, "PERIOD": 46,
-	"SLASH": 47, "BACKSLASH": 92, "BRACELEFT": 123, "BRACERIGHT": 125,
-	"UP": 4194320, "DOWN": 4194322, "LEFT": 4194319, "RIGHT": 4194321,
-	"HOME": 4194317, "END": 4194318, "PAGEUP": 4194323, "PAGEDOWN": 4194324,
-	"INSERT": 4194311, "DELETE": 4194312, "MENU": 4194370, "PLUS": 43,
-	"QUOTELEFT_NOTE": "` key = KEY_QUOTELEFT; KEY_BACKQUOTE absent in 4.8",
-}
-
 ## action -> allowed modes. Aligned to the upstream Three.js input audit's
 ## branch-by-branch key inventory (post-fix tree):
 ##  RECON branch: wing 4/5/6/9, Tab lock-cycle, Backquote dk-summon, KeyT

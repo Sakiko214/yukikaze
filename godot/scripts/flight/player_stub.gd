@@ -11,7 +11,6 @@ var sm_key := "rec"                  # 与 index.html updatePlayer 的推力平�
 func _ready() -> void:
 	position = Vector3(0, 10500, 0)   # index.html startGame：超高空侦察层 player.y = 10500
 	step(1.0 / 60.0, false)
-	print("[player_stub] flight_model step: v=", speed, " sm=", FlightModel.thr_sm_state.get(sm_key))
 
 func step(dt: float, boost: bool) -> void:
 	# P1 将接入输入/姿态四元数；这里只做静态积分器调用 + 占位位移

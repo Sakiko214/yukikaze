@@ -93,7 +93,6 @@ const THREAT_TAIL_DOT := -0.35
 const MISSILE_THREAT_R2 := 1500.0 * 1500.0
 const MISSILE_THREAT_STATE_T := 0.5
 const EGRESS_T := 1.8
-const EGRESS_RECALL_R2 := 4200.0 * 4200.0
 const MIN_SEP := 120.0
 const MIN_SEP_PUSH_GAIN := 10.0
 const MIN_SEP_CAP := 45.0
@@ -219,30 +218,6 @@ static func _quat_looking_at(from: Vector3, to: Vector3, up: Vector3, flip: bool
 	x = x.normalized()
 	var y := z.cross(x)
 	return Quaternion(Basis(x, y, z))
-
-# turnToward（7070）——上游零调用（死代码），按规格移植：
-# 方向 h 向 (dx,dy,dz) 以 maxAng 弧度限速旋转；NaN/零长输入原样返回。
-static func turn_toward(h: Vector3, dx: float, dy: float, dz: float, max_ang: float) -> Vector3:
-	if not (is_finite(dx) and is_finite(dy) and is_finite(dz)):
-		return h
-	var l := sqrt(dx * dx + dy * dy + dz * dz)
-	if l < 1e-6:
-		return h
-	dx /= l
-	dy /= l
-	dz /= l
-	var dot := clampf(h.x * dx + h.y * dy + h.z * dz, -1.0, 1.0)
-	var ang := acos(dot)
-	if ang < 1e-4:
-		return h
-	var t := minf(1.0, max_ang / ang)
-	var nx := h.x + (dx - h.x) * t
-	var ny := h.y + (dy - h.y) * t
-	var nz := h.z + (dz - h.z) * t
-	var nl := sqrt(nx * nx + ny * ny + nz * nz)
-	if nl == 0.0:
-		nl = 1.0
-	return Vector3(nx / nl, ny / nl, nz / nl)
 
 # aiPickFoe（7085）：最近存活非 dying 非 special 目标
 static func ai_pick_foe(e: Dictionary, foe_list: Array) -> Variant:

@@ -25,8 +25,6 @@
 # exit_pointer_lock/screen/mode/start/tutorial —— 表现层（main.gd 集成单元）消费。
 extends RefCounted
 
-const MODES := ["title", "recon", "faf", "banshee"]
-
 static func make_state() -> Dictionary:
 	return {
 		"state": "menu", "mode": "title",

@@ -18,12 +18,6 @@
 class_name FafMode
 extends RefCounted
 
-const FAF_FOV := 72.0
-const FAF_FOV_AB := 88.0
-const FAF_CAM_BACK := 78.0
-const FAF_CAM_UP := 22.0
-const FAF_CAM_LAG := 0.07
-const FAF_SPD := { "base": 250.0, "ab": 450.0, "brake": 185.0, "min": 180.0, "max": 470.0 }
 const FAF_GEAR_H := 12.5
 const FAF_BANK_YAW := 0.7
 const MOUSE_SENS_X := 0.0021
