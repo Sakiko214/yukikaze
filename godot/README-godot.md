@@ -2020,3 +2020,14 @@ photo/demo 日志）延后给 main.gd 所有者（yuki lane）处理；本单元
   audio_test 噪声检查为确定性/种子敏感结构、注入式测试（parity/gen_ref/enemy rng_val）不受影响。
 - 验证：check-only 0 错；全 40 套件绿；--quit 0；--import 0 警告。regression_consistency.md
   finding A（私有副本）+ B（混合流）闭合。
+
+## 边界探针套件（覆盖缺口闭合，test 提交）
+- `tests/boundary_probe_test.gd`（第 41 套件）闭合变异检查（suite_effectiveness.md）三簇缺口：
+  1a 制导积分探针：MSL_TURN 2.4 vs 2.3 参考积分对照（观测旋转须匹配 2.4 参考）；
+  1b 命中边界探针：目标 65 m（rr=70 未变异 / 60 变异后）须命中并扣 MSL_DMG=30；
+  2a 门限环探针：敌机 patrol、foe 3150 m（3200 环内 / 3100 环外）须 patrol→intercept；
+  2b 尾追前置点探针：dogfight 满收敛后航向须跟踪 0.9 前置点而非 1.0 前置点；
+  3 飞行响应探针：满杆俯仰速率 > 1.2（FL pitchRate 1.25）、满下拉须夹于 -1.0（非 -0.9）、
+  MAX_PITCH_RATE/MAX_ROLL_RATE 按值钉扎（该二常数在 tick 路径为死常数——活速率是
+  FlightModel.FL 字面量 1.25/2.6；钉扎为文档化 FAF 满杆常数的契约保护）。
+- 全部探针在未变异代码上绿（0 failures）；仅在对应变异存在时失败。
