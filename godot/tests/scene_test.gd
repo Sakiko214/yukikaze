@@ -13,6 +13,7 @@ extends SceneTree
 const MainScene := preload("res://scenes/main.tscn")
 const EnemyModelTL := preload("res://scripts/model/enemy_model.gd")
 const IG := preload("res://scripts/game/integration_glue.gd")
+const BSC27 := preload("res://scripts/game/banshee.gd")
 const PhotoObsR := 90.0
 const TerrainClsT := preload("res://scripts/flight/terrain.gd")
 
@@ -249,7 +250,7 @@ func _run_tests() -> void:
 		else:
 			var p10: Dictionary = parts10[0]
 			const BSC := preload("res://scripts/game/banshee.gd")
-			st10["bullets"] = [{"alive": true, "pos": Vector3(
+			st10["p_bullets"] = [{"alive": true, "pos": Vector3(
 				float(ban10["x"]) + float(p10.get("ox", 0.0)) * BSC.PART_SCALE,
 				float(ban10["y"]) + float(p10.get("oy", 0.0)) * BSC.PART_SCALE,
 				float(ban10["z"]) + float(p10.get("oz", 0.0)) * BSC.PART_SCALE)}]
@@ -716,12 +717,58 @@ func _run_tests() -> void:
 		_fail("T26", "resize arg not parsed: %s" % main._resize_arg)
 	else:
 		_pass("T26 (unlock stick reset + click relock law/tick + resize arg)")
+	# T27 — GAP1 活形状：tick_banshee 必须读活 combat 键 p_bullets（live 循环无别名）
+	var g27 = IG.new()
+	var st27: Dictionary = {"player": {"x": 0.0, "y": 1000.0, "z": 0.0},
+		"p_bullets": [], "enemies": [], "missiles": [], "bullets": null}
+	g27.start_recon(st27)
+	g27.mf = {"banshee": true, "mode": "banshee"}
+	g27.tick_banshee(st27, 0.05)
+	if g27.banshee.current.is_empty():
+		_fail("T27", "banshee did not spawn")
+	else:
+		var ban27: Dictionary = g27.banshee.current
+		var hp27 := float(ban27.get("hp", 0.0))
+		var parts27: Array = ban27.get("parts", [])
+		var p27: Dictionary = parts27[0]
+		# 仅活键 p_bullets（无 "bullets" 别名）——修复前 tick_banshee 读 "bullets"
+		st27["p_bullets"] = [{"alive": true, "pos": Vector3(
+			float(ban27["x"]) + float(p27.get("ox", 0.0)) * BSC27.PART_SCALE,
+			float(ban27["y"]) + float(p27.get("oy", 0.0)) * BSC27.PART_SCALE,
+			float(ban27["z"]) + float(p27.get("oz", 0.0)) * BSC27.PART_SCALE)}]
+		g27.tick_banshee(st27, 0.05)
+		if float(ban27.get("hp", 0.0)) >= hp27:
+			_fail("T27", "live-shape p_bullets did not damage banshee parts")
+		else:
+			_pass("T27 (live p_bullets key damages banshee parts)")
+	# T28 — GAP2 活形状：glue 构建的 faf_state 必须携带 terrain_h，
+	# 否则 update_faf_flight 在 typed-Callable 赋值处中断（飞行律半死）。
+	var g28 = IG.new()
+	var st28: Dictionary = {}
+	g28.start_recon(st28)
+	var mf28: Dictionary = {}
+	g28.start_faf(st28, mf28)
+	if mf28.get("faf", null) == null:
+		_fail("T28", "start_faf produced no faf state")
+	else:
+		var fs28: Dictionary = g28.faf_state   # 活外层状态（update_faf_flight 的入参）
+		const FM28 := preload("res://scripts/game/faf_mode.gd")
+		var pl28: Dictionary = fs28["player"]
+		var sp0 := float(pl28.get("speed", 0.0))
+		for i in 240:
+			FM28.update_faf_flight(fs28, 0.016, {"ab": true})
+		if float(pl28.get("speed", 0.0)) <= sp0 or not is_finite(float(pl28.get("speed", 0.0))):
+			_fail("T28", "faf flight law did not progress (terrain_h missing?): sp=%f" %
+				float(pl28.get("speed", 0.0)))
+		else:
+			_pass("T28 (live faf_state terrain_h drives flight law to speed=%f)" %
+				float(pl28.get("speed", 0.0)))
 	# harness false-green guard
-	if results.size() != 26:
+	if results.size() != 28:
 		failures += 1
 		print("FAIL harness: only %d tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (26 tests)")
+		print("ALL PASS (28 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

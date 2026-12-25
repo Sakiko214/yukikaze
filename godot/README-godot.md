@@ -2060,3 +2060,28 @@ photo/demo 日志）延后给 main.gd 所有者（yuki lane）处理；本单元
   pod 锥内/背向确认对照、齐射计数+侧向次序、rows 上限、炮口侧偏符号；并扩展 lead 符号、
   LOD_T1/HALF 精确边界断言。_ref_angle 增加 hit-stop 复现（update_missiles 命中移除语义）。
 - 有效性总账：常量/比较轮 15/15 + 类别轮 12/12 = 27/27 全抓；有效性故事跨变异类型闭合。
+
+## 玩法接线缺口修复（gameplay-progression 验证发现）(DONE, scene_test 28/28)
+
+**GAP1 — tick_banshee 子弹键（ genuine bug）**：glue.tick_banshee 读
+`st.get("bullets", [])`，而活 combat 状态（combat_manager `_init_state`）的
+玩家子弹键为 **p_bullets**（main/combat 全部读 p_bullets；活路径无任何写
+"bullets" 处）→ 实玩中打女妖部位不掉血。修复：tick_banshee 改读 p_bullets。
+**证伪**：未修代码下 T10/T27 必 FAIL（p_bullets-only 活形状无伤害）；修后绿。
+
+**GAP2 — FAF terrain_h（ genuine bug，半死飞行律）**：faf_mode.update_faf_flight
+`var thc: Callable = state.get("terrain_h", null)` —— typed 变量不接受 null，
+活 faf_state 缺 terrain_h → 每帧在 275 行中断：地面滑跑/抬轮/撞地/地形跟随
+全死（飞机停在 faf_enter 位置）。W5 只把 terrain_h 迁到 mf_state，glue 的 faf
+相位却把 faf_state 传给 update_faf_world → 缺键。修复：start_faf 同一 Callable
+同时写 faf_state 与 mf_state。修复后活 FAF 飞行律推进（T28：ab 按住 240 帧
+speed 0→71.09）。
+
+**捕获测试**：scene_test T27（活形状 p_bullets-only 驱动 tick_banshee → 部位
+伤害必须登记）、T28（glue 构建的活 faf_state 直接驱动 update_faf_flight →
+speed 必须推进）；T10 同步改用活键 p_bullets。未修演示：T10/T27 FAIL +
+T28 每调用运行期中断；修后 28/28 全绿。
+
+**验证**：41/41 套件全绿（含 yuki-audit mouse_binding_test）；--quit exit 0；
+--import 零告警；窗口化 DEMO=6/DEMO=5 截图读验（女妖近距 + BANSHEE WARNING；
+FAF 跑道接地 + 教程通讯行——冷启动接地为正确行为）。

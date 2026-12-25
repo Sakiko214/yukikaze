@@ -79,8 +79,10 @@ func start_faf(st: Dictionary, mf_state: Dictionary) -> Array:
 			mf_state[k] = faf_state[k]
 	mf_state["player"] = faf_state["player"]
 	mf_state["mstick"] = faf_state["mstick"]
-	mf_state["terrain_h"] = func(x: float, z: float) -> float: \
+	var tfh := func(x: float, z: float) -> float: \
 		return TerrainCls.terrain_height_at(x, z)
+	faf_state["terrain_h"] = tfh   # GAP2：update_faf_flight 读 state.terrain_h
+	mf_state["terrain_h"] = tfh
 	mf_state["mode"] = "faf"
 	var out: Array = []
 	for t_v in fev.get("text", []):
@@ -116,7 +118,7 @@ func tick_banshee(st: Dictionary, dt: float) -> Array:
 	var bpos := Vector3(float(ban.get("x", 0.0)), float(ban.get("y", 0.0)),
 		float(ban.get("z", 0.0)))
 	var br := BansheeCls.HULL_SPHERE     # 上游 hull 球门限；部位球在系统内再判
-	for b_v in st.get("bullets", []):
+	for b_v in st.get("p_bullets", []):   # GAP1：活 combat 键为 p_bullets
 		var b: Dictionary = b_v
 		if not bool(b.get("alive", true)):
 			continue
