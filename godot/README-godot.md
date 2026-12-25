@@ -954,3 +954,27 @@ combat_st["kill_marks"] → overlay KILL/HIT 菱形可见（kill_marks_active t>
 
 **验证**：scene_test 8/8（T8 新增）；23/23 套件绿；headless --quit exit 0；
 --headless --import 零告警；DEMO=2 回归截图与基线一致（shot_w123_demo2.png）。
+
+## PHOTO/OBS/TARGET-CAM（W6·G4 相机行为）
+
+`scripts/camera/photo_obs.gd`（class_name PhotoObs，纯逻辑 RefCounted）+ `tests/photo_obs_test.gd`（全绿）。
+上游锚点（index.html）：photoCam 10080/10090-10097、obsCam 10081/10099-10118、tgtCam 10121-10160、
+updateTgtCam 10176-10216、updateSpecialCam 10231-10252、screenshotDownload/KeyK 10218-10230/5713、
+camClearOther/restoreCam 10083-10089、updateCamera 优先级 10253-10255。接线（main.gd 拥有者）后续消费事件。
+
+### 律法摘要
+- 拍照（P）：环绕 ang += 0.22·dt；相机 = 玩家 + (sin·90, 22, cos·90)；lookAt 玩家+(0,6,0)；FOV→50 平滑 dt×4；
+  进入时 ang 由当前相机方位角初始化（atan2），camClearOther 清 fafLook/fafZoom/podCam/全部 held 键；退出 restoreCam（FOV=62）。
+- 观察（O）：目标优先级 锁定 msL(非 fake) > specialJam > banshee > bgBanshee（无目标则不入模式）；
+  camR = 80 + min(140, d×0.08)，d=水平距离；相机 = 目标 + (sin(gtime·0.14)·camR, 34, cos(gtime·0.14)·camR)；lookAt 目标；FOV→46；目标死→退出+restore。
+- 追踪（T）：目标 = 锁定(alive∧dying≤0) > 前方锥内最近（d≤45000、dot≥0.5、s=d/(0.5+dot) 最小）；
+  blend += (1−blend)·min(1,dt·5)；FOV：dist>8000 时 clamp(45−(dist−8000)/27000·25, 20, 45) 否则 45，平滑 dt×3；
+  zoomK = 45/max(18,fov)；锚点 = 玩家 −f·90·zoomK + r·60·zoomK、y+28·zoomK；位置 lerp k=min(1,dt·4)；
+  防穿模：相对玩家 ≥40、离地 ≥15（terrain_height_fn 注入）；朝向 slerp dt×6（相机 -Z 约定四元数）；
+  目标死→切下一个（blend 归零，同 tick 重新起算）或平滑退出；dist>45000→退出。
+- 互斥/优先级：updateTgtCam > photo > obs > 追尾（updateCamera 首行）；任一 toggle 互斥关其他；
+  进入拍照/观察清 fafLook/fafZoom/podCam/keys；退出 restoreCam。
+- KeyK（拍照态、非 repeat、playing）→ screenshot_request 事件（png）+ 文本/sfx 事件（上游截图下载为数据事件，接线方消费）。
+
+### 运行
+`C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/photo_obs_test.gd`（exit 0 iff 全过）。
