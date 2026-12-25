@@ -118,6 +118,13 @@ functionSourceHashes 对比已提交 meta **0/34 差异**；terrain_ref/flight_r
 - **Quaternion xform 的 NaN 掩盖**：4.8 对非单位四元数 `q * v` 打 ERROR（"must be
   normalized"）并返回有限回退值——three.js 传播 NaN。移植含 NaN 守卫的代码须在乘法前
   显式检查 q 有限性（P3-AI-1 enemy_ai.gd 机头向量守卫即此模式），否则上游 NaN 守卫变死代码。
+- **-s headless 脚本的 _init 期间 root 未入树**：`root.add_child(node)` 的 `_ready` 不触发
+  （树在 _init 返回后才激活，而测试在 _init 内 quit）——Node 类须在每个公共入口惰性
+  初始化状态（P3-integration enemy_manager `_ensure_state`；否则 `st.get("arr",[])` 的
+  append 落在临时数组上——实体静默丢失）。树外节点的 global_position getter/setter 触发
+  "!is_inside_tree()" ERROR（每 tick  spam 可达百万行）——树外用 local position 分支。
+- `PrimitiveMesh`（SphereMesh 等）**无 surface_get_array_len**（仅 ArrayMesh 有）——
+  清点图元三角形按参数估算（Sphere: radial_segments×(rings−1)×2）。
 
 ## P2a-1 — terrain visuals + sky + sea clouds + screenshot hook (DONE, 3/3 headless tests green)
 
@@ -367,6 +374,47 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
 平价测试命令（exit 0 当且仅当全过）：
 `godot_console.exe --headless --path <godot dir> -s tests/spawn_test.gd`
 
+## P3-integration — enemy/friendly manager + low-poly enemy models (DONE, 22/22 headless tests green)
+
+**main.gd 接线属后续单元**（yuki-unity-probe mid-P2d 持有 main.gd——本 Node 独立可用，
+集成时由 main.gd 实例化并驱动 tick）。
+
+- `scripts/model/enemy_model.gd` — 低多边形敌机模型构建（index.html 4027-4230 移植）：
+  tri/quad/loftSolid（六边形截面放样+noseTip/tailCap 封盖）/warpedBox（变形盒 6 quad）
+  → buildDeltaGeo/buildDiamondGeo/buildCrystalGeo/buildFafGeo/buildAnomalyGeo 逐字 →
+  枢轴居中 → normalizeModel(5,2.2,6)（逐轴 NaN 归零+跨度→s=min；bad→重建=computeVertexNormals
+  等价）→ 阵营材质（MATS：jam 0x2a1a2e/jam2 0xa83232/jam3 0xd93870/faf 0x7f95a6/
+  ew 0x3a2050+emissive——StandardMaterial3D，块面感由逐面法线几何，无 flatShading——r128 教训）
+  → 描边线（EdgesGeometry(geo,30) 等价：焊接边+二面角>30°/边界边 → PRIMITIVE_LINES；
+  上游不随 normalizeModel 缩放——原样）→ ew 干扰云（Sphere 9/12/8 α0.16）+故障环
+  （参数化环面 7/0.35/6/20 α0.45 rotX90°——4.8 无 TorusMesh 依赖）。
+  低多边形改配（documented）：faf/dk/mimic 上游用高多边形（createNormalSylph/Yukikaze clone）
+  ——本移植统一低多边形 geo（dk=faf geo×0.32 暗色 0x1b1f27；mimic=delta geo 紫调 0x6e4a7e）。
+- `scripts/game/enemy_manager.gd` — Node（combat_manager 模式沿用：_vid 池同步+回收）：
+  持有 spawn_system 契约状态（attach_state() 可与 CombatManager 共享字典）；每帧
+  update_jam（敌机 AI + fire_intents→st.e_bullets/missiles 接线）→ update_friendlies
+  （僚机编队+DK 激光）→ update_director（生成节奏）→ 视觉同步（池化 Node3D，回收=
+  visible false+回池；Unit B5：实体死亡→beam+obj 清除）。DK 激光束节点每架复用
+  （可见性镜像上游 `laserT>0∧tgt∧tgt.alive` 块内规则——目标死亡即隐藏，laserT 停减
+  为上游怪癖保留）。异常体动画（updateAnomalies 9667：旋转+浮动）。**惰性状态初始化**：
+  -s headless 脚本 _init 期间 root 未入树 → add_child 的 _ready 不触发 → 每个公共入口
+  _ensure_state()（否则 st.get("enemies",[]) 的 append 落在临时数组上——实体丢失，实证）。
+  **世界回绕：跳过**（shiftWorld 需要 main.gd 的 player/camera/wrapState——纠缠；集成时
+  由 main.gd 统一平移）。headless 安全：树外节点用 local position（global_position
+  getter/setter 树外触发 "!is_inside_tree()" ERROR——_set_node_pos 分支处理）。
+- `tests/enemy_manager_test.gd` — 22/22 绿（exit 0）：(a) 600s 种子模拟节点数跟踪状态数
+  （100s/300s/600s 检查点 11/11、9/9、14/14——池回收守恒）；(b) 300 tick 有限性+
+  AI 进展（patrol→intercept→head_on→maneuver→dogfight 观测）+fire_intents 入武器字典
+  （形状 r10/life1.6/dmg2/faf false）+射程门隔离（d700 无弹/d350 有弹）；(c) 僚机节点
+  跟踪+编队带 2500+DK 召唤→节点→激光束出现→击落→束隐藏（Unit B5 obj/beam 清除）；
+  (d) dying 保节点/死亡回收/池复用。
+- **模型清点**（nodes/meshes/tris/lines，测试输出存档）：delta 3/2/108/76、diamond 3/2/84/62、
+  crystal 3/2/24/28、elite 3/2/108/76、faf 3/2/96/68、anomaly 3/2/36/54、
+  ew 5/4/432/28（+云+环）、swarm 3/2/108/76、dk 3/2/96/68、mimic 3/2/108/76。
+
+平价测试命令（exit 0 当且仅当全过）：
+`godot_console.exe --headless --path <godot dir> -s tests/enemy_manager_test.gd`
+
 ## Phased plan
 
 | Phase | Scope | Status |
@@ -380,14 +428,15 @@ basis + chase_camera.update → Camera3D position/basis/fov。headless --quit ex
 | P2 | HUD + weapons | pending |
 | P3-AI-1 | enemy AI state machine standalone port | **DONE** — 77/77 behavior-contract tests; main.gd 集成 pending |
 | P3-AI-2 | spawn systems/friendlies/DK/director/recon standalone ports | **DONE** — 70/70 tests; main.gd 集成 pending |
+| P3-integration | enemy/friendly manager + low-poly enemy models | **DONE** — 22/22 tests; main.gd 接线 pending（yuki-unity-probe mid-P2d） |
 | P3 | AI + modes | pending |
 | P4 | audio + facilities | pending |
 
 ## Layout
 
-- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/ai/` = P3-AI-1/P3-AI-2, `scripts/main.gd` = 场景根)
+- `scripts/` — GDScript sources (`scripts/input/` = P1a, `scripts/flight/` = P1b, `scripts/model/`+`scripts/camera/` = P2a-2, `scripts/combat/` = P2b-LOGIC, `scripts/ai/` = P3-AI-1/P3-AI-2, `scripts/game/enemy_manager.gd` = P3-integration, `scripts/main.gd` = 场景根)
 - `scenes/` — `.tscn` scenes (`main.tscn` = P1b 最小可运行场景，run/main_scene)
-- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2, `weapons_test.gd` = P2b-LOGIC, `enemy_ai_test.gd` = P3-AI-1, `spawn_test.gd` = P3-AI-2)
+- `tests/` — headless test scripts (`input_test.gd` = P1a, `terrain_test.gd`/`flight_test.gd` = P1b 平价, `model_test.gd` = P2a-2, `weapons_test.gd` = P2b-LOGIC, `enemy_ai_test.gd` = P3-AI-1, `spawn_test.gd` = P3-AI-2, `enemy_manager_test.gd` = P3-integration)
 - `tests/refs/` — 版本化地面真值（gen_ref.js + terrain/flight/meta JSON）
 - `.godot/` — engine cache, git-ignored
 ## P2b-U1 — RadioBus port (DONE, 6/6 headless tests green)
