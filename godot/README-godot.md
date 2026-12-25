@@ -766,3 +766,38 @@ mode_start("recon",false)；FAF 空战模式（低空）→ ("faf",false)；女�
 **套件状态**：17/18 绿（含本单元 mission_flow_test）；enemy_manager_test（3 asserts）、
 banshee_test（parse error）、faf_mode_test 为兄弟单元未提交 WIP（git ?? 未跟踪；yuki-audit
 mid-P3 / yuki-setup mid-Banshee / yuki-input mid-FAF）——非本单元引入。
+
+## BANSHEE（巨型空中母舰 / 部位破坏 / 防御炮塔）
+
+`scripts/game/banshee.gd`（class_name BansheeSystem，纯逻辑 RefCounted）+ `tests/banshee_test.gd`（全绿）。
+上游锚点（index.html）：BAN_WING/BAN_ENGINES 4225-4231、BAN_PARTS/BAN_TURRETS 5441-5470、bansheeHit 8984-8995、
+spawnBanshee 8996-9014、bansheeFlak 9015-9030、updateBanshee 9031-9078、finishBanshee 9079-9088、
+spawnBg/updateBgBanshee 9089-9120、updateBansheeEnv 9139-9176、banPool/CIWS/AAM 9192-9294、updateBanBullets 9295-9320、
+killEnemy banshee 分支 8546-8549、announce 横幅 11517-11518。
+
+### 部位清单（36 部位 + 6 炮塔）
+- 发动机 ×8：r250 cat2（±5400/±8300/±4950/±7650 偏移）。
+- 船体球 ×3：r520/r560/r540 cat1；核心 ×1：r330 cat3；尾段 ×2：r620/r660 cat1。
+- 机翼 ×22：upper 4 停 ×± r700、lower 4 停 ×± r600、mid 3 停 ×± r550（y/z 沿翼展线性插值，上游公式 1:1）。
+- 炮塔 ×6（BAN_TURRETS ±400/±620/±3400/-1200）。
+- 命中球 = 部位偏移 ×1.5 + 半径 ×1.5 + 12，外层 hull 球 14500（上游 bansheeHit 同门）；
+  外翼梢 8 个（upper 9500/12500、lower 10200、mid 7800 各 ±）×1.5 超 hull 球 → 物理不可命中（移植事实，非缺陷）。
+- 部位 hp/destroyed 为移植设计：part.hp = 60×cat；命中伤害 = base_dmg×cat（机炮 1 / 导弹 30，对齐上游倍率）。
+- 结束条件：整船 hp ≤ 0 或全部"可达部位"destroyed → dying 3.2s（上游 killEnemy）→ finish（score+9000、shake18、flash0.7）。
+
+### 行为移植
+- 巡航律：55 m/s 沿 yaw=sin(t·0.045)·0.14；高度带 3800-4600（±14 m/s 回中）；地形 +320 避峰；hp<50% 冒烟 0.5s 节流。
+- flak（对玩家）：射程 11000；lead = d/700·0.6；弹速 700 + 玩家速度·lead；散布 ±25；相位节奏 fireT 1.2/1.0/0.8
+  （ratio >0.66/>0.33/else），ph3 每炮塔 3 弹、否则 2 弹。
+- 女妖导弹：ph≥2、mslT 6.5/4.5、敌导弹 <4 时齐射 2（±900 侧挂、300 m/s、turn1.6、life7）。
+- 自动防御（只打 JAM 阵营，含已确认 MIMIC 与 special，10km 粗筛；绝不打玩家/FAF）：CIWS 5km 短点射
+  （0.45s 连射/0.7s 停顿、2400rpm=0.025s/发、炮口轮转 10、曳光池 banPool 上限 1600 池满 shift 复用）；
+  AAM 5-10km 冷却 rand(4,7) 齐射 1-2、在飞 ≤8、转向 1.8/spd650/life15。
+- 环境互动：航行灯闪（t%1.4<0.9）；ADIZ 提示 dp<9000（cd14）；JAM 距 4200 内拦截弹幕 5 发 420 m/s（cd rand18-30）；
+  JAM 距 3200 内无线电（cd22）。
+- 背景女妖：单次生成（0.21 缩放/关雾/自发光 0x2c414c）；42 m/s 巡航、4200m 高度、>30km 温和返航、sin 浮动；
+  仅环境/防御互动，无对玩家战斗。
+- announce：每次 spawn 恰一条 {kind:announce, text:"WARNING // 巨型空中航母 BANSHEE", duration:3}；update 不重发。
+
+### 运行
+`C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/banshee_test.gd`（exit 0 iff 全过）。
