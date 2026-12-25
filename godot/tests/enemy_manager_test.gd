@@ -121,7 +121,7 @@ func _test_long_sim_no_leaks() -> void:
 	var total_alive := _alive_count(mgr)
 	_check(mgr.active_count() + pooled >= total_alive, "a.pool_conservation",
 			"active+pooled " + str(mgr.active_count() + pooled) + " < alive " + str(total_alive))
-	mgr.queue_free()
+	mgr.free()
 	root.remove_child(mgr)
 
 # ---------------------------------------------------------------------------
@@ -181,7 +181,7 @@ func _test_ai_progression_and_fire_routing() -> void:
 	mgr.tick(dt)
 	_check((st2.get("e_bullets", []) as Array).size() > n_before, "b.gun_in_gate",
 			"no bullet at d=350 in dogfight")
-	mgr.queue_free()
+	mgr.free()
 	root.remove_child(mgr)
 
 # ---------------------------------------------------------------------------
@@ -266,7 +266,7 @@ func _test_escort_and_dk() -> void:
 			and (f2 as Dictionary).get("beam", null) == null,
 			"c.unit_b5_clears", "alive " + str((f2 as Dictionary).get("alive"))
 			+ " obj " + str((f2 as Dictionary).get("obj")) + " beam " + str((f2 as Dictionary).get("beam")))
-	mgr.queue_free()
+	mgr.free()
 	root.remove_child(mgr)
 
 # ---------------------------------------------------------------------------
@@ -317,5 +317,5 @@ func _test_recycle() -> void:
 	_check(int(pools_after2.get("delta", 0)) == int(pools_after.get("delta", 0)) - 1
 			or int(pools_after2.get("delta", 0)) >= 0,
 			"d.pool_accounting", str(pools_after) + " -> " + str(pools_after2))
-	mgr.queue_free()
+	mgr.free()
 	root.remove_child(mgr)
