@@ -700,3 +700,36 @@ git log -4 无 enemy_manager 提交）→ DEMO=3 与敌机接线 **deferred**，
 
 `tests/scene_test.gd` T6：穹顶 sorting_offset<0（先绘）+ shader 源含 depth_draw_never（深度写关）
 + 半径 ≥30000（遮挡修正）+ TacticalOverlayLayer 存在且收到相机基（cam.forward/fov）。
+
+## FAF 模式移植（scripts/game/faf_mode.gd，P5-FAF）
+
+纯逻辑移植 index.html 现锚点（@1ded2c9）：常数 11755-11776 / fafEnter 11790 / fafRestore 11860 /
+updateFafFlight 11915-12040 / fafAutoLock 12042-12070 / fafRespawn 12075 / updateFafWorld 12111-12160。
+
+- **faf_enter/faf_restore**：进模式＝跑道滑跑态（AF_X/AF_Z+650、grounded、eng_on=false、inv 2.0、
+  msl 12/flare 128、cam near0.8/far100000、雾 6000/48000、spawnGrace 3.0、2 JAM+2 友军+ingress 3/2）；
+  退模式＝幂等恢复（cam far=60000 平价 Unit E、雾 12000/65000、y 10500/speed 320、锁/杆/键清空）。
+- **apply_mouse_look**：消费 mouse_look.gd 的 apply_look（sens 钳制 0.5..2.5 + invert Y），再乘
+  MOUSE_SENS_X/Y × clamp(cam_fov/67,0.5,1) 累加 mstick 冲量（上游 mousemove 同构：rx+=mx·MX·g、
+  ry−=my·MY·g，invert 由 apply_look 的 y_dir 承担，不二次翻转）。
+- **update_faf_flight**：虚拟杆停杆保持 STICK_HOLD_T 后 exp(−dt/0.11) 回零 + k=min(1,dt·22) 平滑；
+  键盘/摇杆语义键（held 字典：pitch/roll/yaw/ab/brake/fire/flare）→ _mPitch/_mRoll 一阶滞后
+  （k=9/13）钳 MAX_PITCH_RATE 1.15 / MAX_ROLL_RATE 2.9；localRot QX/QZ + QY 偏航（FL.yawRate）；
+  Bank-to-Turn 世界 up 轴协调偏航 right.y·0.7·(1−0.4|pit|) 左乘；无输入 0.8s 缓回平；
+  _gLoad=1+|mPitch|·speed/55；quat 守 0.9..1.1；停机+Shift 发动机启动；_thr 杆 dt/0.3 平滑；
+  integrate_flight_speed(smKey faf, floor V_MIN/V_MIN_GROUND, extraDrag 3|mP|/1.15+brake6, grav −f.y·9.8)；
+  抬轮 f.y>0.12&&speed>170；撞地 y<gh+4 → hp0+respawnT 2.2；spawnGrace 后 altWarn y<gh+420 &&
+  vy<−10 紧急拉起 QX 0.65·urg·dt；机炮 cd0.05、热诱 3.5s/发、导弹 7s/发。
+- **faf_auto_lock**：手动锁保活（msl_target===manual_lock 仅活检）；候选＝alive∧dying≤0∧ai==="jam"∧
+  d≤3500∧dot(f,d̂)≥0.86 取最近；best===msl_target → lockT=min(2,lockT+dt)；否则换锁 lockT=0；
+  死/超 4200 释放。
+- **update_faf_world**：faf.t 累加 + 机场雷达自转请求（af_radar_spin += dt·1.15）；sam_sites/ciws 走
+  world/facilities 已提交契约；坠毁→respawnT 递减→faf_respawn（@af_y+150、180、inv2.5、弹药重置、
+  spawnGrace 3.0）；dbg 0.5s 节流；自动锁定 + spawn_system faf 分支（update_friendlies/update_jam/
+  update_director）；fac_bullets 走 facilities.update_fac_bullets。视觉/音频以事件数据发出（text/radio/
+  sfx/visibility/spawned），节点生成延后集成层。
+- **tests/faf_mode_test.gd**（headless，退出码 0/1）：(a) enter/restore 往返（cam.far 100000→60000、
+  雾、出生点、幂等）；(b) 鼠标手算冲量（sens1.5+invert → drx 0.315/ry +0.63；sens 9 钳 2.5；fov 比率 0.5）；
+  (c) 巡航收敛 ≈sqrt(THRUST_MIL/DRAG_K)≈300 + 满杆角速度 ≤1.15/≤2.9；(d) 锁定爬坡/背向/超距/手动锁保活/死亡释放；
+  (e) 撞地→2.2s 重生循环 + 宽限/弹药重置；(f) 种子确定性（同种子快照一致、异种子不同）。
+  隔离注意：FlightModel 静态油门平滑态需 reset_statics()（c/f 测试内调用）。
