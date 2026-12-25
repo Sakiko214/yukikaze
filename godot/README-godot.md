@@ -978,3 +978,24 @@ camClearOther/restoreCam 10083-10089、updateCamera 优先级 10253-10255。接�
 
 ### 运行
 `C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/photo_obs_test.gd`（exit 0 iff 全过）。
+
+## P5 deferred visual：AWACS / B4 模型（scripts/model/awacs_model.gd + b4_model.gd）
+
+- **awacs_model.gd**（createSciFiAWACS index.html 4357-4676 当前锚点；PAL 4234-4243；loftZ/
+  loftSections/nacelleGeo/fixWinding 4247-4356）：Node3D 块面桶构建（GeometryHelpers.build_bucket_mesh
+  逐面法线；StandardMaterial3D Lambert≈roughness1/metallic0；glow 键 UNSHADED）。上游节点名逐字保留：
+  机身 fuselage/belly/spine、双翼 L/R（blade+pod+light）、双尾撑 boom L/R（shell+core+glow）、
+  双垂尾 L/R（fin+edge+light）、四推进舱 engine_0..3（cowl+nozzle+core+glow）、腹鳍 ×2、
+  雷达组 awacs_radar_main（y=3.17,z=−4.0）内含 **radarSpin 子组**（lens 5 环×8+顶盖 + teal 环带 ×3）、
+  雷达基座桅杆、腹舱吊舱、数据链刀状天线、灯点 ×4。旋转律常数 RADAR_SPIN_RATE=0.5 rad/s
+  （上游 6852 rotation.y += 0.5·dt）；集成侧对 awacs_radar_main 或 radarSpin 施加等价。
+  多色段每色一个合并网格（命名 <段>_<颜色>）；单色段保留上游网格名。
+- **b4_model.gd**（spawnB4 6874-6894）：PlayerModel.build_player_obj()（normalize 5/2.2/6 同律）+
+  白色识别面（albedo r,g,b>0.6）交替改琥珀 0xe6b830/青绿 0x58d6c2（per-mesh 克隆经 surface override，
+  上游 o.material.clone() 同律）+ B4 标签。**偏差记录**：① 标签用 Label3D 替代 canvas sprite
+  （billboard/字体栅格化延后集成）；② 尾焰 deferred——Godot 树无 flame 模块（attachJetFlame 等价物
+  待集成单元）。
+- **tests/awacs_model_test.gd**（headless，退出码 0/1）：(a) 23 个上游节点名存在且网格三角形 >0
+  （实测 48 网格/2372 三角形）；(b) radome 独立网格在脊背顶 2.23 之上（radar y=3.17）；
+  (c) 全部 Node3D origin+basis 有限；(d) b4 网格 >0、变换有限、条纹改色 10 面、标签存在；
+  (e) radarSpin 为 radar main 子组、rotation.y 可旋转、复位一致、速率常数 0.5。
