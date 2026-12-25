@@ -2086,3 +2086,22 @@ T28 每调用运行期中断；修后 28/28 全绿。
 **验证**：41/41 套件全绿（含 yuki-audit mouse_binding_test）；--quit exit 0；
 --import 零告警；窗口化 DEMO=6/DEMO=5 截图读验（女妖近距 + BANSHEE WARNING；
 FAF 跑道接地 + 教程通讯行——冷启动接地为正确行为）。
+
+## 鼠标轴接线修复（W-mouse-fix；上游锚点 C:/pinoeer/自制游戏/index.html 6647-6658 / 12370-12416）
+- **左键机炮**（上游 6649/12379/12384，fireHeld 6538/6759）：main.gd `_unhandled_input` 鼠标分支按
+  button_index 分派；recon 左键按住 = 机炮（`_mouse_fire_held` → held["gun"]）；faf 仅指针锁定下开火，
+  未锁定第一击只锁定（pointerlock_law 消费 `_mouse_click` 重锁律不变）；松开清除。
+- **右键导弹(侦察)/开镜(FAF)**（上游 6654/12385 与 6650/12381）：recon 右键 → `combat.fire_missile_now()`
+  （与 just("missile") 同路径，combat_manager 新增公开入口，tick 分支改调它以单源）；faf 右键 →
+  `glue.faf_state["fafZoomHeld"]=true` + `combat.st["faf_zoom_held"]=true`（HUD zoom 旗镜像）+ 目标追踪
+  互斥退出（`_photo.toggle_tgt` force-off，上游 tgtCamForceOff('开镜')）；松开双holder清 false。
+- **吊舱滚轮 FOV**（上游 12414-12416）：main `_pod_wheel()` → `glue.pod.zoom_wheel(scroll_down)`
+  （pod on ∧ playing 门控；FOV 24-45 夹持在 pod_scan）。
+- **顺带闭合的两个活接线洞**（控件文档承诺但 live 路径死的）：① project.godot `[_autoload]` → `[autoload]`
+  —— 下划线节被引擎忽略，InputBus 从未注册，全部 bus 动作 live 失效；② main just 转发表补
+  `pod_toggle/pod_zoom_in/pod_zoom_out`（glue 仅消费这三者，此前 V/3/Z/X 吊舱键 live 无效）。
+- **测试 seam**：main `_mouse_lock_test_override`（-1 跟随引擎；headless 下 mouse_mode 写不入，
+  锁定态经 seam 驱动）；`_mouse_locked()` 单点读取。
+- **测试**：tests/mouse_binding_test.gd 六组（live 合成 InputEventMouseButton 经 parse_input_event）：
+  (a) recon 左键机炮+松键清除 (b) recon 右键导弹 (c) V 吊舱+滚轮 fov 24-45 (d) faf 右键 fafZoomHeld 设/清
+  (e) faf 锁定左键开火 (f) faf 未锁定左键不开火+重锁律消费点击；修复前 7 FAIL，修复后全绿。

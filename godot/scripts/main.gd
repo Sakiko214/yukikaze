@@ -175,6 +175,8 @@ var _perf_sampling := false
 var _fac_root: Node3D
 var _mouse_delta := Vector2.ZERO
 var _mouse_click := false
+var _mouse_fire_held := false          # 左键机炮 held（上游 fireHeld，6538/6759）
+var _mouse_lock_test_override := -1    # 测试 seam：-1 = 跟随引擎 mouse_mode（headless 写不入）
 var _win_size_saved := Vector2i.ZERO
 var _win_pos_saved := Vector2i.ZERO
 var _full_arg := false
@@ -490,8 +492,46 @@ func _unhandled_input(event: InputEvent) -> void:
 					_toggle_fullscreen()      # Alt+Enter 同效
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_mouse_delta += event.relative
-	if event is InputEventMouseButton and event.pressed:
-		_mouse_click = true
+	if event is InputEventMouseButton:
+		if event.pressed:
+			match event.button_index:
+				MOUSE_BUTTON_LEFT:
+					_mouse_click = true          # FAF 重锁律喂入（上游 5854 点击条件，不变）
+					if _phase == "game":
+						var mstr := str(_mf_state.get("mode", ""))
+						if mstr == "faf":
+							if _mouse_locked():
+								_mouse_fire_held = true   # 锁定下左键机炮（上游 6649/12379）
+							# 未锁定：第一击只锁定（pointerlock_law 消费 _mouse_click）
+						else:
+							_mouse_fire_held = true       # recon 左键机炮（上游 12384）
+				MOUSE_BUTTON_RIGHT:
+					if _phase == "game":
+						var mstr_r := str(_mf_state.get("mode", ""))
+						if mstr_r == "faf":
+							if _photo != null and bool(_photo.tgt_on):
+								# 上游 tgtCamForceOff('开镜')：互斥退出目标追踪
+								_photo_events(_photo.toggle_tgt(_combat.st, _photo_cam()))
+							if _glue != null:
+								_glue.faf_state["fafZoomHeld"] = true   # 右键开镜（上游 6650/12381）
+							if _combat != null:
+								_combat.st["faf_zoom_held"] = true      # HUD zoom 旗镜像（hud_data 432）
+						elif mstr_r == "recon":
+							if _combat != null:
+								_combat.fire_missile_now()             # 右键导弹（上游 6654/12385）
+				MOUSE_BUTTON_WHEEL_UP:
+					_pod_wheel(false)
+				MOUSE_BUTTON_WHEEL_DOWN:
+					_pod_wheel(true)
+		else:
+			match event.button_index:
+				MOUSE_BUTTON_LEFT:
+					_mouse_fire_held = false
+				MOUSE_BUTTON_RIGHT:
+					if _glue != null:
+						_glue.faf_state["fafZoomHeld"] = false         # 开镜松开（上游 6658/12408）
+					if _combat != null:
+						_combat.st["faf_zoom_held"] = false
 	if event is InputEventScreenTouch:
 		var ev_t: InputEventScreenTouch = event
 		var vw := get_viewport().get_visible_rect().size.x
@@ -616,12 +656,25 @@ func _sync_mouse_aim_state() -> void:
 	var flk: Dictionary = _mf_state.get("fafLook", {"on": false, "yaw": 0.0, "pitch": 0.0})
 	_mf_state["faf_look"] = flk
 
+## 指针锁定读取（测试 seam 可覆盖；headless 下 mouse_mode 写不入引擎）。
+func _mouse_locked() -> bool:
+	if _mouse_lock_test_override >= 0:
+		return _mouse_lock_test_override == Input.MOUSE_MODE_CAPTURED
+	return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+
+## 吊舱滚轮 FOV（上游 12414-12416：pod.cam ∧ playing → fov ±3 clamp 24-45）。
+func _pod_wheel(scroll_down: bool) -> void:
+	if _phase != "game" or _glue == null or _glue.pod == null:
+		return
+	if bool(_glue.pod.get("on")):
+		_glue.pod.zoom_wheel(scroll_down)
+
 ## G4：鼠标飞行律消费（FAF ∧ playing ∧ 指针锁定；frozen 集门控）。
 func _mouse_aim_tick(delta: float) -> void:
 	if _glue == null or not bool(_glue.faf_active):
 		return
 	_sync_mouse_aim_state()
-	var locked := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var locked := _mouse_locked()
 	var ev: Dictionary = MouseAimLawCls.apply_mouse_aim(_mf_state, _mouse_delta,
 		locked, str(_mf_state.get("mode", "")), str(_mf_state.get("state", "")))
 	_mouse_delta = Vector2.ZERO
@@ -1031,7 +1084,8 @@ func _step_flight(delta: float) -> void:
 			if bus.just("assist_toggle"):
 				_assist = not _assist
 			assist = _assist
-			for ja in ["missile", "flares", "flares_alt", "lock_cycle"]:
+			for ja in ["missile", "flares", "flares_alt", "lock_cycle",
+					"pod_toggle", "pod_zoom_in", "pod_zoom_out"]:
 				just[ja] = bus.just(ja)
 	if _touch != null:
 		if _touch.fire_count() > 0:
@@ -1046,7 +1100,7 @@ func _step_flight(delta: float) -> void:
 			held["move_roll_right"] = bool(held.get("move_roll_right", false)) or \
 				(_touch_vec.x > 0.2)
 	# 机炮 = Space 物理键（P1a InputMap 无 space 动作；物理键码与上游 e.code 审计同源）
-	held["gun"] = held.get("gun", false) or (
+	held["gun"] = held.get("gun", false) or _mouse_fire_held or (
 		_demo == 0 and Input.is_physical_key_pressed(KEY_SPACE))
 	var prev_agl := float(_fc_st["ra"])
 	FlightControl.tick(delta, _fc_st, held, assist)
@@ -1405,7 +1459,7 @@ func _hud_snapshot() -> Dictionary:
 		"friendlies": [],
 		"rng_seed": 20261225,
 		"combat_stats": _combat.st.get("combat_stats", {}),
-		"score": _combat.st.get("score", 0),
+		"score": int(_mf_state.get("score", 0)),   # 活 score 家在 mf_state（combat st 无写者）
 		"mission_t": _gtime,
 		"flare_cd": _combat.st.get("flare_cd_t", 0.0),
 	}

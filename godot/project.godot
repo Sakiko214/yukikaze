@@ -8,7 +8,7 @@
 
 config_version=5
 
-[_autoload]
+[autoload]
 
 InputBus="*res://scripts/input/input_bus.gd"
 

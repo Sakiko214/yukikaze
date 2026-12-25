@@ -156,6 +156,14 @@ func _acquire(kind: String, owner_vid: int) -> MeshInstance3D:
 	_active_nodes.append({"node": node, "owner": owner_vid, "kind": kind})
 	return node
 
+## 右键导弹入口（上游 6654/12385 fireMissiles()）：与 just("missile") 同一路径
+## （锁定价门：lock_t>=0.5 且有目标 → 制导；否则无制导）。
+func fire_missile_now() -> void:
+	var tgt: Variant = st["msl_target"] if (float(st["lock_t"]) >= 0.5 and st["msl_target"] != null) else null
+	var spawned: Array = Weapons.fire_missile(st, tgt)
+	if spawned.size() > 0:
+		radio.push("WSO", "导弹离架 MISSILE AWAY", "info")
+
 func _find_active(vid: int) -> Dictionary:
 	for e in _active_nodes:
 		if int((e as Dictionary)["owner"]) == vid:
@@ -239,10 +247,7 @@ func tick(delta: float, flight_st: Dictionary, held: Dictionary, just: Dictionar
 	Weapons.tick_gun(st, delta, bool(held.get("gun", false)))
 	# 导弹（锁定价门：lock_t>=0.5 且有目标 → 制导；否则无制导）
 	if just.get("missile", false):
-		var tgt: Variant = st["msl_target"] if (float(st["lock_t"]) >= 0.5 and st["msl_target"] != null) else null
-		var spawned: Array = Weapons.fire_missile(st, tgt)
-		if spawned.size() > 0:
-			radio.push("WSO", "导弹离架 MISSILE AWAY", "info")
+		fire_missile_now()
 	# 热诱弹
 	if just.get("flares", false) or just.get("flares_alt", false):
 		var fs: Array = Weapons.drop_flare(st)
