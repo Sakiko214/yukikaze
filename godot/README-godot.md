@@ -1027,8 +1027,10 @@ camClearOther/restoreCam 10083-10089、updateCamera 优先级 10253-10255。接�
   inner=visual.clone() 携带缩放）+ 共享网格资源克隆（网格/材质不重复构建）。
 - **debug 标记**（with_markers=true）：BAN_PARTS 36 命中球（8 引擎 r250 + 6 要害 + 22 翼停点）
   每部位一个 SphereMesh 标记节点（UNSHADED alpha 0.12），挂外层未缩放组，位置=原始部位偏移。
-  **差异记录**：[0,−1200] 要害部位上游 index.html 6317 oy=500，已提交 banshee.gd（184b69b）
-  oy=300——标记对齐仓库内 gameplay 权威（测试契约），差异已上报。
+  **差异记录（已修复）**：[0,−1200] 要害部位上游 index.html 6317 oy=500，banshee.gd 初版移植
+  误写 oy=300（与尾部 [0,300,±5000] 混淆）——部位表对齐单元已将 banshee.gd 与本标记表同步校正
+  为 500。全表逐字段核对（BAN_WING 9 字段、BAN_ENGINES 24 字段、6 船体球、核心舱、2 尾、
+  WING_STOPS 3 组停点+插值公式、BAN_TURRETS 18 字段）与上游一致，无其他差异。
 - **实测清点**（headless）：11 材质网格/12 节点/12388 三角形；段三角 hull 2616、deck 4608、
   nacelles 1440、wings 3096、tail 80、greebles 548；模型 bbox (168.4, 31.9, 118.4) ⊂ ENVELOPE
   (180×50×130)，世界 bbox (25997, 4917, 18284)；nan_verts=0、clamped_verts=0。
@@ -1038,3 +1040,29 @@ camClearOther/restoreCam 10083-10089、updateCamera 优先级 10253-10255。接�
   (d) build_banshee_obj(true) → 36 标记，内层基向量==Ry(π)（orthonormalized 提取，basis 含缩放），
   标记位置/半径与 banshee.gd build_parts() 贪心最近匹配 <0.05/<1e-3（本构建 real_t 单精度：
   Vector3 分量 f32 量化 ~1e-4 绝对误差，严格 1e-6 键相等不可行——4.8 工具链怪癖节已录）。
+
+## ANOMALY/TUTORIAL（残差 G5/G7）
+
+`scripts/game/anomaly_tutorial.gd`（class_name AnomalyTutorial，纯逻辑 RefCounted）
++ `tests/anomaly_tutorial_test.gd`（全绿）。上游锚点（index.html）：updateAnomalies 9663-9671、
+updateRoadAnchor 9684-9687、扫描候选 consider 6308、tutorialShown 5601-5607、recon 教学 11525-11530、
+faf 教学 11846-11852、spawnTutTarget 11561-11577、靶机 t>25 离场 8395-8397。
+Godot 契约：spawn_system.TUTORIAL_EXIT_T=25（敌机 tick 已移植离场）、mission_flow 锁存位
+st["tutorial_recon_shown"]（本模块 faf 侧用 st["tutorial_faf_shown"]）。接线方消费事件数组。
+
+### 律法摘要
+- 异常体 post-spawn（G5）：a.t += dt；rotation.y = t·0.5；rotation.x = sin(t·0.3)·0.3；
+  position = (x, y + sin(t·0.8)·14, z)（spin/tilt/bob）；**无寿命**（持久实体；回绕随移由 WorldWrap 负责）。
+  交互 = 扫描候选（updateScan consider 6308）：吊舱锥 12000/0.985、非吊舱 2800/0.90（anomaly_scan_candidate）。
+  道路锚点：t += dt；rotation.y = t·0.1。
+- 教程（G7 端到端）：arm(mode) 锁存（上游 localStorage 语义 → st 锁存位，单局不重发）；
+  recon：2 条 addTextP（"教学 // 3 吊舱下视扫描 · 100% 后自动上传数据" 3.2 hudAmber；
+  "教学 // Tab 锁定 · J 导弹 · H 隐显 HUD · O 观察目标" 3.2 hud）；
+  faf：2 条 addTextP（"教学 // 机炮击落前方慢速靶机（任意开火跳过）"、"教学 // Shift 加力 · 右键开镜 · 1 导弹 · 2 干扰弹 · F 鼠标控制"，均 3.2）
+  + radio（僚机 chat）+ 靶机生成事件（spawnTutTarget 规格：delta/hp4/peaceful/tutorial/玩家前 1400m、y−30、spd60）。
+  靶机 tick：t>25 → 离场事件（timeout）；任意开火击落（hp4）→ 离场事件（killed，"任意开火跳过"）；
+  完成条件 = 锁存位 ∧（recon 无靶机 / faf 靶机离场）。全部以事件数据返回（text/radio/tutorial_target_spawn/
+  tutorial_target_exit/anomaly_visual/road_anchor_visual），表现层消费。
+
+### 运行
+`C:\pinoeer\tools\godot\godot_console.exe --headless --path <godot dir> -s tests/anomaly_tutorial_test.gd`（exit 0 iff 全过）。
