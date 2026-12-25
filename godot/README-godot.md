@@ -1092,3 +1092,38 @@ st["tutorial_recon_shown"]（本模块 faf 侧用 st["tutorial_faf_shown"]）。
   (b) perf0 全可见 / perf1、2 隐 plume+mach 保 core+glow / toggled 仅状态变化一次 / 回 perf0 复现；
   (c) odim_for 地板 0.62 平台 + 60→120 严格增 + 羽流透明度随相机距离单调（近 0.2356 → 远 0.3800）；
   (d) B15-5 世界位置 = 手算母链（Y90°+平移）(14.3,19.908,29.04) ±1e-4；(e) 全部变换有限。
+
+## Ledger W5/W7/W8 — FAF 入口 / 女妖接线 / 环境音频触发 (DONE, scene_test 11/11)
+
+**入口路径诊断（账本 §3）**：`start_faf` 无调用者的根因是双重的——(1) main `_on_mode_start`
+忽略 mode 参数，任何模式都走 recon 装配；(2) glue `start_faf` 自建的 faf_state 用 x/y/z
+浮点键，而 `FafMode.faf_enter`/`update_faf_flight` 契约要求 player 为 FafFlight 形状
+（pos/quat/speed/grounded/eng_on/_thr…）+ 外层 state 需携带 faf_enter 初始化的全部键
+（faf 内层 dict 含 spawnGrace/respawnT、fafLook、msl_target、fireHeld/flareHeld、
+mstick、terrain_h Callable）。修复：start_faf(st, mf_state) 以正确形状建 faf_state →
+faf_enter → **整键迁移**到 mf_state（player/mstick 单独挂接，terrain_h 注入地形闭包）；
+main `_on_mode_start` faf 分支调用 start_faf + `AirfieldModel.build_airfield()` 于机场锚
+（sync_root_to_airport + register_visual 随世界回绕平移 + update_airfield 雷达旋转）。
+FAF 可飞：_p2d_post_tick 每帧以 bus held 映射 faf held（move_pitch_*→pitch_* 等）调
+`update_faf_world`；ev.flight text/radio→comm、crash→2s 重生、player_hits/salvos→
+_damage_player（护盾先扣）、kills→score；faf player pos/quat/speed 镜像回 _fc_st（ chase
+相机/模型随动），pos 同步写 x/y/z 浮点键供 HUD/kill-mark 读取。
+
+**W7 女妖**：标题 banshee 按钮 → start_game(mode="banshee")；glue `tick_banshee` 以
+`mf.banshee or mf.mode=="banshee"` 边沿 spawn_banshee（announce→comm）；部位命中：
+玩家子弹 6/导弹 40 对 hull 球（HULL_SPHERE 14500）门限内 → `apply_part_damage`（部位球
+= center + o·PART_SCALE(1.5)，半径 r·1.5+12）→ part_hit 事件；update_banshee 巡航/死亡/
+finish（score 9000→mf score）+ update_banshee_defense（CIWS/AAM radio）。视觉：
+banshee_model.gd 未落地（untracked）→ main 侧占位盒（1200×260×3200 暗灰 BoxMesh）随
+banshee 坐标随动；截图可见占位盒与 "[BANSHEE] WARNING // 巨型空中航母 BANSHEE" 通讯行。
+spawn 门限修正史：首版以 current 非空为 tick 前提 → 鸡生蛋（spawn 永不可达）；改无条件
+tick（内部 spawn）。
+
+**W8 音频触发**：_audio_triggers 每帧轮询——敌导弹距玩家 <2500 → `msl_pulse`（冷却
+0.55）；banshee current 非空 → `banshee_rumble`（2.5）；enemy_manager 实体 beam 哨兵 +
+laserT>0（DK 激光）→ `laser_hum`（0.2）。三键均存在于 sfx_synth 合成表。
+
+**验证**：scene_test 11/11（T9 faf 入口+update_faf_world+机场节点 / T10 spawn+部位命中 /
+T11 音频边沿冷却置位）；28/28 套件绿；--headless --quit exit 0；--import 零告警；
+窗口截图 shot_w5_faf.png（跑道/塔台/机库、AGL 0m 接地、HUD 活值）与
+shot_w7_banshee.png（占位盒 + BANSHEE WARNING 通讯行）已读验。

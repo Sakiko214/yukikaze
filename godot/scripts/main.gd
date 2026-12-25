@@ -33,6 +33,8 @@ const TitleUI := preload("res://scripts/game/title_ui.gd")
 const MissionFlow := preload("res://scripts/game/mission_flow.gd")
 const IntegrationGlue := preload("res://scripts/game/integration_glue.gd")
 const EnemyManagerCls := preload("res://scripts/game/enemy_manager.gd")
+const FafModeCls := preload("res://scripts/game/faf_mode.gd")
+const AirfieldModelCls := preload("res://scripts/model/airfield_model.gd")
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -80,7 +82,44 @@ var _demo4_started := false
 var _demo4_aimed := false
 var _confirm_done := false
 var _banshee_note: Label
+func _damage_player(dmg: float) -> void:
+	var p: Dictionary = _combat.st["player"]
+	var sh := float(p.get("shield", 0.0))
+	if sh > 0.0:
+		p["shield"] = maxf(0.0, sh - dmg)
+		dmg = maxf(0.0, dmg - sh)
+	p["hp"] = float(p.get("hp", 100.0)) - dmg
+
+func _audio_triggers(delta: float) -> void:
+	for k in _audio_cds.keys():
+		_audio_cds[k] = float(_audio_cds[k]) - delta
+	var pp: Dictionary = _combat.st["player"]
+	var ppos := Vector3(float(pp.get("x", 0.0)), float(pp.get("y", 0.0)), float(pp.get("z", 0.0)))
+	for e_v in _combat.st.get("enemies", []):
+		var e: Dictionary = e_v
+		if str(e.get("type", "")) == "missile" and bool(e.get("alive", true)):
+			var ep := Vector3(float(e.get("x", 0.0)), float(e.get("y", 0.0)), float(e.get("z", 0.0)))
+			if ep.distance_to(ppos) < 2500.0 and float(_audio_cds["msl_pulse"]) <= 0.0:
+				_audio_cds["msl_pulse"] = 0.55
+				_audio.play("msl_pulse")
+			break
+	if _glue != null and _glue.banshee != null and not _glue.banshee.current.is_empty():
+		if float(_audio_cds["banshee_rumble"]) <= 0.0:
+			_audio_cds["banshee_rumble"] = 2.5
+			_audio.play("banshee_rumble")
+	if _em != null:
+		for e_v in _em.st.get("enemies", []):
+			var e: Dictionary = e_v
+			if e.get("beam", null) != null and float(e.get("laserT", 0.0)) > 0.0:
+				if float(_audio_cds["laser_hum"]) <= 0.0:
+					_audio_cds["laser_hum"] = 0.2
+					_audio.play("laser_hum")
+				break
+
 var _clouds_root: Node3D
+var _af_root: Node3D
+var _ban_visual: Node3D
+var _audio_cds: Dictionary = {"msl_pulse": 0.0, "banshee_rumble": 0.0, "laser_hum": 0.0}
 var _respawn_pending := false
 var _respawn_t := 0.0
 var _prev_dying: Dictionary = {}
@@ -169,6 +208,17 @@ func _on_mode_start(mode: String, banshee: bool) -> void:
 	_setup_audio()
 	_setup_overlay()
 	_setup_glue()
+	if mode == "faf":
+		# W5：FAF 入口——glue.start_faf + 机场视觉（airfield_model @16ae90d）
+		var fevs: Array = _glue.start_faf(_combat.st, _mf_state)
+		_af_root = AirfieldModelCls.build_airfield()
+		add_child(_af_root)
+		AirfieldModelCls.sync_root_to_airport(_af_root, _combat.st["airport"])
+		_glue.register_visual(_af_root)
+		for f_v in fevs:
+			var fe: Dictionary = f_v
+			if str(fe.get("kind", "")) == "radio":
+				_combat.radio.push("塔台", str(fe.get("text", "")), "chat")
 	_place_camera()
 	_game_built = true
 	_phase = "game"
@@ -197,6 +247,7 @@ func _consume_mf_events() -> void:
 func _setup_glue() -> void:
 	_glue = IntegrationGlue.new()
 	_glue.start_recon(_combat.st)
+	_glue.mf = _mf_state
 	_em = EnemyManagerCls.new()
 	_em.name = "EnemyManager"
 	_em.attach_state(_combat.st)
@@ -581,6 +632,93 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 	}
 	_overlay.feed(_last_hud, extras)
 
+	# ---- W5：FAF 世界 tick（updateFafWorld 12111 组装）+ 机场雷达 ----
+	if _glue != null and bool(_glue.faf_active) and _mf_state.get("faf", null) != null:
+		var fheld := {
+			"pitch_up": bool(held.get("move_pitch_up", false)),
+			"pitch_down": bool(held.get("move_pitch_down", false)),
+			"roll_left": bool(held.get("move_roll_left", false)),
+			"roll_right": bool(held.get("move_roll_right", false)),
+			"yaw_left": bool(held.get("yaw_left", false)),
+			"yaw_right": bool(held.get("yaw_right", false)),
+			"ab": bool(held.get("afterburner", false)),
+			"brake": bool(held.get("brake", false)),
+			"fire": bool(held.get("gun", false)),
+			"flare": bool(held.get("flare", false)),
+		}
+		var fe: Dictionary = FafModeCls.update_faf_world(_mf_state, delta, fheld)
+		var fp: Dictionary = _mf_state["player"]
+		fp["x"] = float(fp["pos"].x)       # HUD/kill-mark 读 x/y/z 浮点键
+		fp["y"] = float(fp["pos"].y)
+		fp["z"] = float(fp["pos"].z)
+		_fc_st["pos"] = fp.get("pos", _fc_st["pos"])
+		_fc_st["quat"] = fp.get("quat", _fc_st["quat"])
+		_fc_st["speed"] = fp.get("speed", _fc_st["speed"])
+		var ffe: Dictionary = fe.get("flight", {})
+		for t_v in ffe.get("text", []):
+			_combat.radio.push("WSO", str(t_v), "chat")
+		for r_v in ffe.get("radio", []):
+			var rr: Dictionary = r_v
+			_combat.radio.push(str(rr.get("callsign", "塔台")), str(rr.get("text", "")),
+				str(rr.get("kind", "chat")))
+		if bool(ffe.get("crash", false)):
+			_respawn_pending = true
+			_respawn_t = 2.0
+		for ph_v in fe.get("player_hits", []):
+			var ph: Dictionary = ph_v
+			_damage_player(float(ph.get("dmg", 12.0)))
+		for sv_v in fe.get("salvos", []):
+			var sv: Dictionary = sv_v
+			var spos: Vector3 = sv.get("pos", Vector3.INF)
+			if spos.distance_to(_fc_st["pos"]) < 900.0:
+				_damage_player(float(sv.get("dmg", 14.0)))
+		for kj_v in fe.get("kills", []):
+			var kj: Dictionary = kj_v
+			_mf_state["score"] = int(_mf_state.get("score", 0)) + int(kj.get("score", 500))
+		if _af_root != null:
+			AirfieldModelCls.update_airfield(delta, _af_root)
+	# ---- W7：女妖 tick（banshee_model 未落地 → 占位盒随动）----
+	if _glue != null and _glue.banshee != null:
+		# tick_banshee 内部负责 spawn（mf.banshee 边沿）；current 空时自返回
+		var bne: Array = _glue.tick_banshee(_combat.st, delta)
+		for be_v in bne:
+			var be: Dictionary = be_v
+			match str(be.get("kind", "")):
+				"comm":
+					_combat.radio.push("BANSHEE", str(be.get("text", "")), "info")
+				"boom":
+					var bp: Vector3 = be.get("pos", _fc_st["pos"])
+					_audio.play("boom")
+				"finish":
+					_mf_state["score"] = int(_mf_state.get("score", 0)) + int(be.get("score", 9000))
+					_combat.radio.push("WSO", "BANSHEE DOWN / 女妖击坠", "chat")
+	if _glue != null and _glue.banshee != null:
+		if not _glue.banshee.current.is_empty():
+			var ban: Dictionary = _glue.banshee.current
+			if _demo == 6:
+				# 截图用：把女妖拉到玩家前方近距，占位盒入画
+				ban["z"] = float(_combat.st["player"].get("z", 0.0)) - 3000.0
+				ban["y"] = float(_combat.st["player"].get("y", 0.0))
+			if _ban_visual == null:
+				_ban_visual = Node3D.new()
+				_ban_visual.name = "BansheePlaceholder"
+				var bm := BoxMesh.new()
+				bm.size = Vector3(1200.0, 260.0, 3200.0)
+				var bmm := StandardMaterial3D.new()
+				bmm.albedo_color = Color(0.16, 0.17, 0.2)
+				var mi := MeshInstance3D.new()
+				mi.mesh = bm
+				mi.material_override = bmm
+				_ban_visual.add_child(mi)
+				add_child(_ban_visual)
+			_ban_visual.visible = true
+			_ban_visual.global_position = Vector3(float(ban.get("x", 0.0)),
+				float(ban.get("y", 0.0)), float(ban.get("z", 0.0)))
+		elif _ban_visual != null:
+			_ban_visual.visible = false
+	# ---- W8：环境音频触发（上游冷却 0.55/2.5/0.2）----
+	_audio_triggers(delta)
+
 func _hud_snapshot() -> Dictionary:
 	var p: Dictionary = _combat.st["player"]
 	var f: Vector3 = _fc_st["quat"] * Vector3(0.0, 0.0, -1.0)
@@ -610,6 +748,10 @@ func _hud_snapshot() -> Dictionary:
 
 func _process(delta: float) -> void:
 	_demo_t += delta
+	if _demo == 5 and not _game_built and _demo_t >= 1.0:
+		_on_mode_start("faf", false)
+	elif _demo == 6 and not _game_built and _demo_t >= 1.0:
+		_on_mode_start("banshee", true)
 	if _demo == 4 and not _game_built and _demo_t >= 1.0:
 		_on_mode_start("recon", false)     # DEMO=4：标题 1s 后脚本点 recon
 	if _sky:

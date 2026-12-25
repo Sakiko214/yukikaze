@@ -8,6 +8,8 @@ extends SceneTree
 #   T3 截图钩子参数解析（伪参数注入）：路径/帧数/默认 90/网格覆盖
 # exit 0 iff all pass。
 const MainScene := preload("res://scenes/main.tscn")
+const IG := preload("res://scripts/game/integration_glue.gd")
+const TerrainClsT := preload("res://scripts/flight/terrain.gd")
 
 var failures := 0
 var results: Array = []
@@ -202,12 +204,79 @@ func _run_tests() -> void:
 				_fail("T8", "respawn not at relocated airport: %f,%f" % [gst["player"]["x"], gst["player"]["z"]])
 			else:
 				_pass("T8 (wrap crossing ±24000 shifts world; faf_respawn at relocated airport)")
+	# T9 — W5：FAF 入口（glue.start_faf + update_faf_world + 机场视觉）
+	const AFM := preload("res://scripts/model/airfield_model.gd")
+	const FM := preload("res://scripts/game/faf_mode.gd")
+	var g9 = IG.new()
+	var st9: Dictionary = {}
+	g9.start_recon(st9)
+	var mf9: Dictionary = {}
+	var fevs9: Array = g9.start_faf(st9, mf9)
+	if mf9.get("faf", null) == null:
+		_fail("T9", "start_faf did not create faf state")
+	else:
+		var pl9: Dictionary = mf9["player"]
+		if absf(float(pl9["pos"].z) - (TerrainClsT.AF_Z + 650.0)) > 1.0:
+			_fail("T9", "faf player not at airport anchor")
+		else:
+			var fe9: Dictionary = FM.update_faf_world(mf9, 0.05, {})
+			var af9: Node3D = AFM.build_airfield()
+			AFM.sync_root_to_airport(af9, st9["airport"])
+			if fe9.get("flight", null) == null or af9.get_child_count() == 0:
+				_fail("T9", "update_faf_world flight missing or airfield empty")
+			else:
+				_pass("T9 (faf entry state + update_faf_world tick + airfield node)")
+			af9.free()
+
+	# T10 — W7：女妖 spawn + 部位命中路径
+	var g10 = IG.new()
+	var st10: Dictionary = {}
+	g10.start_recon(st10)
+	g10.mf = {"banshee": true}
+	var bev10: Array = g10.tick_banshee(st10, 0.05)
+	if g10.banshee.current.is_empty():
+		_fail("T10", "banshee did not spawn")
+	else:
+		var ban10: Dictionary = g10.banshee.current
+		var parts10: Array = ban10.get("parts", [])
+		if parts10.is_empty():
+			_fail("T10", "banshee has no parts")
+		else:
+			var p10: Dictionary = parts10[0]
+			const BSC := preload("res://scripts/game/banshee.gd")
+			st10["bullets"] = [{"alive": true, "pos": Vector3(
+				float(ban10["x"]) + float(p10.get("ox", 0.0)) * BSC.PART_SCALE,
+				float(ban10["y"]) + float(p10.get("oy", 0.0)) * BSC.PART_SCALE,
+				float(ban10["z"]) + float(p10.get("oz", 0.0)) * BSC.PART_SCALE)}]
+			var bev10b: Array = g10.tick_banshee(st10, 0.05)
+			var hits := 0
+			for e10 in bev10b:
+				var e10d: Dictionary = e10
+				if str(e10d.get("kind", "")) == "part_hit":
+					hits += 1
+			if hits == 0:
+				_fail("T10", "bullet at part offset produced no part_hit")
+			else:
+				_pass("T10 (banshee spawn + part damage via bullet)")
+	# T11 — W8：音频触发边沿（冷却置位）
+	main._audio_cds = {"msl_pulse": 0.0, "banshee_rumble": 0.0, "laser_hum": 0.0}
+	var pl11: Dictionary = main._combat.st["player"]
+	main._combat.st["enemies"].append({"type": "missile", "alive": true,
+		"x": float(pl11.get("x", 0.0)) + 100.0, "y": float(pl11.get("y", 0.0)),
+		"z": float(pl11.get("z", 0.0))})
+	if main._em != null:
+		main._em.st["enemies"].append({"beam": true, "laserT": 1.0, "alive": true})
+	main._audio_triggers(0.01)
+	if float(main._audio_cds["msl_pulse"]) <= 0.0 or float(main._audio_cds["laser_hum"]) <= 0.0:
+		_fail("T11", "msl_pulse/laser_hum cooldown not armed")
+	else:
+		_pass("T11 (msl_pulse + laser_hum edges armed; rumble needs banshee)")
 	# harness false-green guard
-	if results.size() != 8:
+	if results.size() != 11:
 		failures += 1
 		print("FAIL harness: only %d/7 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (8 tests)")
+		print("ALL PASS (11 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

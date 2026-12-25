@@ -8,6 +8,7 @@ extends RefCounted
 const PodScanCls := preload("res://scripts/recon/pod_scan.gd")
 const FacilitiesCls := preload("res://scripts/world/facilities.gd")
 const FafModeCls := preload("res://scripts/game/faf_mode.gd")
+const BansheeCls := preload("res://scripts/game/banshee.gd")
 const TerrainCls := preload("res://scripts/flight/terrain.gd")
 const WorldWrapCls := preload("res://scripts/world/world_wrap.gd")
 
@@ -25,6 +26,8 @@ var wrap_visuals: Array = []      # 视觉节点（设施 mi / 云海 sprite）�
 
 func start_recon(st: Dictionary) -> void:
 	combat_st = st
+	banshee = BansheeCls.new()
+	banshee.seed_rng(101)
 	pod = PodScanCls.new()
 	pod.seed_rng(20261225)
 	pod.reset_for_game()
@@ -50,20 +53,103 @@ func start_recon(st: Dictionary) -> void:
 		st["terrain_height_fn"] = tf
 	# 设施视觉节点由 main.gd 依 fac_data 生成（简单 primitive per type）
 
-func start_faf(st: Dictionary) -> void:
+func start_faf(st: Dictionary, mf_state: Dictionary) -> Array:
+	# W5：FAF 入口——faf_enter 契约要求 player 为 FafFlight 形状（pos/quat/speed/…）；
+	# 此前 main 从不调用 start_faf（账本 §3 入口缺失根因）。
 	faf_active = true
+	mf = mf_state
 	faf_state = {
 		"player": {
-			"x": 0.0, "y": 725.0, "z": 0.0, "hp": 100.0, "hpMax": 100.0,
-			"shield": 50.0, "shieldMax": 50.0,
+			"pos": Vector3(TerrainCls.AF_X, 725.0 + 3.2, TerrainCls.AF_Z + 650.0),
+			"quat": Quaternion.IDENTITY, "speed": 0.0,
+			"vx": 0.0, "vy": 0.0, "vz": 0.0,
+			"grounded": true, "eng_on": false,
+			"hp": 100.0, "hpMax": 100.0, "shield": 50.0, "shieldMax": 50.0,
+			"_thr": 0.0, "_mPitch": 0.0, "_rol": 0.0,
 		},
+		"mstick": {"rx": 0.0, "ry": 0.0, "hold": 0.0},
 		"af_y": 725.0,
 		"af_x": TerrainCls.AF_X, "af_z": TerrainCls.AF_Z,
 	}
-	FafModeCls.faf_enter(faf_state)
+	var fev: Dictionary = FafModeCls.faf_enter(faf_state)
+	# faf_enter 的全部状态键（player/mstick/faf/fireHeld/flareHeld/fafLook/…）
+	# 迁移到 mf_state——update_faf_flight/update_faf_world 读同一对象。
+	for k in faf_state.keys():
+		if k != "player" and k != "mstick":
+			mf_state[k] = faf_state[k]
+	mf_state["player"] = faf_state["player"]
+	mf_state["mstick"] = faf_state["mstick"]
+	mf_state["terrain_h"] = func(x: float, z: float) -> float: \
+		return TerrainCls.terrain_height_at(x, z)
+	mf_state["mode"] = "faf"
+	var out: Array = []
+	for t_v in fev.get("text", []):
+		out.append({"kind": "text", "text": str(t_v)})
+	for r_v in fev.get("radio", []):
+		var rd: Dictionary = r_v
+		out.append({"kind": "radio", "text": str(rd.get("text", ""))})
+	return out
 
 func register_visual(node: Node3D) -> void:
 	wrap_visuals.append(node)
+
+var mf: Dictionary = {}          # W5/W7：main 注入的 MissionFlow 状态
+
+## W7：女妖接线——spawn（标题 banshee 按钮 → mf banshee=true）/ 巡航 tick /
+## 部位命中（玩家子弹 6 / 导弹 40 vs 部位球）/ 防御 vs 玩家。
+## banshee_model 未落地 → main 侧占位盒；本方法只产逻辑事件。
+var banshee = null
+
+func tick_banshee(st: Dictionary, dt: float) -> Array:
+	var evs: Array = []
+	if mf.get("banshee", false) or str(mf.get("mode", "")) == "banshee":
+		if not mf.get("banshee_spawned", false):
+			var sev: Array = banshee.spawn_banshee(st, 1)
+			mf["banshee_spawned"] = true
+			for sv in sev:
+				var se: Dictionary = sv
+				if str(se.get("kind", "")) == "announce":
+					evs.append({"kind": "comm", "text": str(se.get("text", ""))})
+	if banshee.current.is_empty():
+		return evs
+	var ban: Dictionary = banshee.current
+	var bpos := Vector3(float(ban.get("x", 0.0)), float(ban.get("y", 0.0)),
+		float(ban.get("z", 0.0)))
+	var br := BansheeCls.HULL_SPHERE     # 上游 hull 球门限；部位球在系统内再判
+	for b_v in st.get("bullets", []):
+		var b: Dictionary = b_v
+		if not bool(b.get("alive", true)):
+			continue
+		var bp: Vector3 = b.get("pos", Vector3(float(b.get("x", 0.0)),
+			float(b.get("y", 0.0)), float(b.get("z", 0.0))))
+		if bp.distance_to(bpos) < br:
+			var cat: int = banshee.apply_part_damage(bp, 6.0)
+			if cat > 0:
+				evs.append({"kind": "part_hit", "cat": cat})
+	for m_v in st.get("missiles", []):
+		var m: Dictionary = m_v
+		if not bool(m.get("alive", true)):
+			continue
+		var mp: Vector3 = m.get("pos", Vector3(float(m.get("x", 0.0)),
+			float(m.get("y", 0.0)), float(m.get("z", 0.0))))
+		if mp.distance_to(bpos) < br:
+			var cat2: int = banshee.apply_part_damage(mp, 40.0)
+			if cat2 > 0:
+				evs.append({"kind": "part_hit", "cat": cat2})
+	var bevs: Array = banshee.update_banshee(st, dt)
+	var dev: Array = banshee.update_banshee_defense(st, dt)
+	for e_v in bevs:
+		var e: Dictionary = e_v
+		match str(e.get("kind", "")):
+			"boom":
+				evs.append({"kind": "boom", "pos": e.get("pos", null)})
+			"finish":
+				evs.append({"kind": "finish", "score": float(e.get("score", 9000.0))})
+			_:
+				evs.append(e)
+	for e_v in dev:
+		evs.append(e_v)
+	return evs
 
 ## W3：kill mark 生产——敌 dying 边沿 → KILL；设施 alive true→false 边沿 → HIT。
 func _produce_kill_marks(st: Dictionary) -> void:
