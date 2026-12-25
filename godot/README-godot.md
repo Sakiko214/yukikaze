@@ -1378,3 +1378,23 @@ playerRight）+ 27 变量行 + C 调色板对象，vm 沙箱产出 weapons_ref.j
    场景玩家 hp 恒>0 不触发；死亡分支由 weapons_test（49/49）覆盖。
 5. f/r 经 Vector3 f32 量化（identity 场景为精确值；两侧消费同值）。
 - 重新生成：`node godot/tests/parity/gen_ref3.js`。
+
+## 敌机 AI 严格平价参考（tests/parity/gen_ref4.js + enemy_ref.json + meta4.json + tests/enemy_parity_test.gd）
+
+- **gen_ref4.js**：从 C:/pinoeer/自制游戏/index.html 提取 aiUpdate 闭包（aiAim/aiSetState/
+  aiChooseManeuver/aiStartManeuver/aiDropFlares/aiPatrolPoint/aiPickFoe/effMask/facRadarAlive/
+  maskOf/aglOf/smoothstep/terrainLOS/clamp/aiRadio + AI_* 常数 + MNV_INFO/FL/C 对象）于 vm 沙箱，
+  seeded LCG（0x5bf03635，rand 与 Math.random 同流）+ 常数地形 500，3 场景 × 600 步：
+  converge（玩家静止→收敛）/ transit（玩家 400 m/s 过境→orbit/egress）/ masking（玩家低空→遮蔽）。
+  每步每机 trace {state, x/y/z, vx/vy/vz(位置差分), qx..qw, tgt}；enemies_init 在驱动前快照。
+- **enemy_parity_test.gd**：同 LCG/地形/初值经 EnemyAI.ai_update(e, dt, st, is_jam=true) 回放
+  （foe_list=[player]，上游 updateJAM foes=friendlies.concat([player])）。硬门：state 序列精确相等 +
+  target 标签一致；容差契约：前 60 步位置 delta ≤ 1e-2 m（律等价窗口，float32 vs float64 舍入 +
+  转向动力学早期放大），累计包络 0.25 m / 1.0 m/s / 姿态 2e-3（远小于状态门间距 150/200/700/3200/
+  4200 m 与机动半径 480/220 m，不掩盖真实律偏差）。观测：state_parity 三场景全真；early 0.006/
+  0.0022/0.00115；max 0.070/0.062/0.133 m；vel 0.074/0.062/0.417；q 2.7e-4/2.4e-4/1.0e-3。
+- **偏差记录（meta4.json）**：port ai_update 返回意图数组而非推全局 missiles（trace 仅比较
+  state/pos/vel/heading/target）；loop 级 updateJAM 律（lockT 导弹事件/dying/tutorial）不在 trace
+  范围（port 在 enemy_manager/spawn_system）；e.high 死标志两侧缺省 false；turnToward 死代码；
+  沙箱 rotateTowards 曾误用 acos(dot)（three r128 angleTo=2·acos(|dot|)）——修正后参考与移植律
+  一致（step-0 中间量 pt/w 相同、q delta 2× 定位）。
