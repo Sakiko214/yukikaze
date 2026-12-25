@@ -1188,3 +1188,22 @@ __inspect 暴露私有 rows/queue/cooldown/pendingWarn）产出 radio_ref.json�
 - contacts range/bearing：移植附加（上游 rel() 仅 dx/dz）——law: range=hypot, bearing=atan2(dx,dz)。
 - 池化分配：值一致、分配剖面可不同（双跑确定性断言）。
 - 重新生成：`node godot/tests/parity/gen_ref2.js`。
+
+## W12/W15 逻辑模块（scripts/game/world_texts.gd + mouse_aim_law.gd）
+
+- **world_texts.gd**（addText3D 8724 / addTextP 8725 / tick 8892-8897 / alpha 11378-11388 /
+  回绕平移 10028）：生产记录 {kind, x/y/z(世界), str, life, t, color} 与 tactical_overlay 消费者
+  同构（to_screen 读 x/y/z；alpha=clamp(life,0,1)）；tick 老化 life−=dt、世界文字上浮 y+=40·dt、
+  life≤0 逆序移除；apply_world_shift 仅平移世界文字（48km 回绕同律）。**偏差记录**：上游 texts
+  无上限——本移植加 TEXT_MAX=64 上限（最旧丢弃，killMarks cap 10 / FX_MAX 300 同门惯例）。
+  main 侧接通＝把 state.texts 喂 extras.world_texts（ledger G1 生产器半边，接线属集成车道）。
+- **mouse_aim_law.gd**（mouseAim 11753 / F 键 5733-5736 / mousemove 5827-5843 / frozen 5824 /
+  reset 5826 / pointerlock 5845-5856）：门＝faf∧playing∧指针锁定；fafLook 分支优先
+  （yaw −= mx·0.0032·sens；pitch 钳 ±0.9）；冻结集＝photo∨obs∨fafLook∨pod.cam¬∨¬mouseAim∨tgtCam；
+  杆量律 g=sens×clamp(fov/67,0.5,1)、rx+=mx·0.0021·g、ry−=my·0.0021·g·invY、钳 ±1、hold 0.15
+  （sens/invert 经 MouseLook.apply_look，与 faf_mode.apply_mouse_look 同构不二次翻转）；
+  pointerlock 律：解锁→reset 防粘杆、失败文本、点击再锁条件 5854。
+- **tests**（headless，退出码 0/1）：world_texts (a) 生产→tick→过期 + alpha 淡出 (b) 默认寿命
+  1.2/1.0 (c) 上浮 40·dt (d) 上限 64 最旧丢弃 (e) 回绕平移 (f) 确定性；mouse_aim (a) 手算
+  drx 0.21/ry −0.42/hold 0.15 + 钳 ±1 (b) invert +0.42 (c) fov 比率 0.105 (d) 门/冻结/fafLook
+  手算 (e) F 切换 (f) pointerlock 律 (g) 确定性。
