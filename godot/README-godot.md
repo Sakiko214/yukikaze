@@ -16,8 +16,9 @@ Three.js 网页游戏《自制游戏》(yukikaze) 的 Godot 4 移植工程。本
   Windows-UX / WINDOWS QoL 节。
 - **测试套件**：41 个 `*_test.gd`（`ls godot/tests/*_test.gd | wc -l` = 41；+window_size_test
   1c752e0、+presentation_interaction_test bf6df24、+boundary_probe_test 2608541 覆盖缺口闭合、
-  7dc534f 扩展变异电池）；scene_test 26 断言（TL-baseline/TL-low/TL-low-em 997b506、
-  T25 分辨率选择器 df8a4fd、T26 Windows-UX 8481b4a）；严格平价参考 gen_ref2/3/4
+  7dc534f 扩展变异电池）；scene_test 28 断言（TL-baseline/TL-low/TL-low-em 997b506、
+  T25 分辨率选择器 df8a4fd、T26 Windows-UX 8481b4a、T27/T28 玩法接线缺口 3e6908f）；
+  严格平价参考 gen_ref2/3/4
   （radio/hud/weapons/enemy-AI 回放）。各历史节的 "N/N green" 为该单元当时计数。
 - **单一当前性能基线**（窗体 RTX Spark N1X；低配 = YUKIKAZE_LOWSPEC=1：content_scale 0.6 +
   terrain grid 65 + cull 15 km + lod_bias 1；vsync off 除注明）：
