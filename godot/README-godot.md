@@ -1740,3 +1740,35 @@ grid 65/floor 1/cull 15000/bias 1 + synth 敌机 LOD 0→1 + 16km cull override�
 cull 生效）；fps 743.8 vs 805.2（−7.6%，±10% 噪声带内——0.6 上采样合成开销；与
 a9a593c「draw-call bound、缩放弱杠杆」结论一致：真实收益在 triangles/instances 削减，
 非 fps）。
+
+## MOBILE 工具链补齐 + APK 导出成功 (W24, 2026-12-25)
+
+**JDK（zip 绕过 MSI 1618）**：Temurin 17.0.21.1+2 → `C:/pinoeer/tools/jdk17/`
+（github adoptium/temurin17-binaries release zip；adoptium API 当日离线）。
+java -version / keytool 验证通过。debug keystore 经 keytool 生成于
+`%APPDATA%/Godot/keystores/debug.keystore`（alias androiddebugkey / pass android /
+RSA SHA256withRSA）——Godot 编辑器设置默认路径即此。
+
+**Android SDK（cmdline-tools zip）**：`C:/pinoeer/tools/android-sdk/`
+（cmdline-tools/latest + platform-tools + build-tools 34.0.0/36.1.0 +
+platforms android-34/36；sdkmanager --licenses 全接受）。Godot 编辑器设置的
+android_sdk_path / java_sdk_path 经 junction 指向：
+`%APPDATA%/Godot/android-sdk → C:/pinoeer/tools/android-sdk`、
+`%APPDATA%/Godot/java-sdk-17 → C:/pinoeer/tools/jdk17`。
+
+**导出成功**：`JAVA_HOME=C:/pinoeer/tools/jdk17 ANDROID_HOME=C:/pinoeer/tools/android-sdk
+godot_console --headless --path godot --export-debug Android <apk>` →
+debug APK **84 198 604 B（~80 MiB）**；aapt2 dump badging 验证：
+package `net.sakiko.yukikaze`、versionCode 1、versionName 1.0.0、
+compileSdk/targetSdk 36、sdkVersion（template min）24。
+APK 落 `godot/build/android/yukikaze-android.apk`——**build/ 在 .gitignore（:6）**，
+故 APK 不入库（80 MiB 构建产物；需要时按上述命令再生）。
+
+**预设修正**：非 gradle 构建下 min_sdk/target_sdk 不可覆盖（"最小 SDK 只有在启用
+使用 Gradle 构建时才能覆盖"）→ preset.2 移除 gradle_build/min_sdk/target_sdk 两键；
+min-sdk 由 Godot 4.8 android 模板自带（24，满足 W23 规程）；target/compile SDK 36
+由模板+build-tools 决定。
+
+**真机安装**：USB 调试 + `adb install -r build/android/yukikaze-android.apk`；
+或 APK 直传/Play 私有轨。运行后按 W23 手势规程验证触摸接线（左摇杆/右开火/
+双指连发/并行/屏心不动姿态）。
