@@ -4,6 +4,10 @@
 # 环境：YUKIKAZE_PERF_MODE=title|recon|faf|banshee（默认 title）
 #       YUKIKAZE_PERF_SECONDS=<n 默认 10>
 #       YUKIKAZE_PERF_OUT=<json 输出路径>
+#       YUKIKAZE_PERF_SCALE=<0.25~1.0 默认 1.0>（低配渲染验证扩展：viewport 内容缩放——
+#         content_scale_mode=2(VIEWPORT)+factor+显式 css=窗口×scale；低分辨率光栅化后
+#         上采样。驱动/方法选择走命令行 --rendering-driver opengl3|opengl3_angle|d3d12
+#         （gl_compatibility/forward_plus）与 --disable-vsync/--resolution；见 README PERF-LOWSPEC）
 # 复用 main.gd 的模式启动路径：main.tscn 实例化 deferred 入 root（_ready 期间 root
 #   正在 setup children，直接 add_child 会 "Parent node is busy"），首帧 is_node_ready 后
 #   _main._on_mode_start(mode, mode=="banshee")（title 模式不触发，标题即基线）。
@@ -23,6 +27,7 @@ extends Node
 var _mode := "title"
 var _seconds := 10.0
 var _out := ""
+var _scale := 1.0
 var _main: Node = null
 var _started := false
 var _t := 0.0
@@ -41,6 +46,9 @@ func _ready() -> void:
 	_out = OS.get_environment("YUKIKAZE_PERF_OUT")
 	if _out == "":
 		_out = "perf_" + _mode + ".json"
+	var sc := OS.get_environment("YUKIKAZE_PERF_SCALE")
+	if sc != "":
+		_scale = clampf(float(sc), 0.05, 1.0)
 	var ps: PackedScene = load("res://scenes/main.tscn")
 	_main = ps.instantiate()
 	get_tree().root.add_child.call_deferred(_main)
@@ -86,6 +94,14 @@ func _process(delta: float) -> void:
 		_started = true
 		if _mode != "title" and _main.has_method("_on_mode_start"):
 			_main.call("_on_mode_start", _mode, _mode == "banshee")
+		if _scale < 1.0:
+			# 低配渲染验证：viewport 内容缩放（4.8 枚举 CONTENT_SCALE_MODE_VIEWPORT=2；
+			# factor 不自动推算 css → 显式锁定 content_scale_size = 窗口 × scale）
+			var root_w := get_tree().root
+			var ws := DisplayServer.window_get_size()
+			root_w.content_scale_mode = 2
+			root_w.content_scale_factor = _scale
+			root_w.content_scale_size = Vector2i(int(float(ws.x) * _scale), int(float(ws.y) * _scale))
 	if _acc >= 1.0:
 		var interval := _acc
 		_acc = 0.0
@@ -134,6 +150,14 @@ func _emit() -> void:
 	var out := {
 		"mode": _mode,
 		"seconds": _seconds,
+		"scale": _scale,
+		"content_scale_mode": int(get_tree().root.content_scale_mode),
+		"content_scale_size": [int(get_tree().root.content_scale_size.x), int(get_tree().root.content_scale_size.y)],
+		"window_size": [int(DisplayServer.window_get_size().x), int(DisplayServer.window_get_size().y)],
+		"viewport_size": [int(get_tree().root.get_visible_rect().size.x), int(get_tree().root.get_visible_rect().size.y)],
+		"rendering_method": String(RenderingServer.get_current_rendering_method()),
+		"rendering_driver": String(RenderingServer.get_current_rendering_driver_name()),
+		"video_adapter": String(RenderingServer.get_video_adapter_name()),
 		"fps_avg": _avg(fps),
 		"fps_min": fps[0] if n > 0 else 0.0,
 		"fps_p95": p95,

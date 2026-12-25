@@ -1504,3 +1504,72 @@ mesh 为 ArrayMesh（合并 bucket，非 BoxMesh）、销毁隐藏、拉近可�
 暴露标题滞留），已恢复并重验；36/36 套件全绿、--quit exit 0、--import 零告警；
 DEMO=2 回归截图与基线一致（shot_w16b_recon.png；10.5 km 高度下合并设施网格为
 地平线亚像素尺度，节点级可见性由 T21 与 harness 计数佐证）。
+
+## PERF-LOWSPEC（低配渲染验证 / low-spec rendering validation）
+
+W16a 基线在 RTX Spark N1X 真实 GPU 上测得（vsync 封顶 ~60）——本单元回答「低配机也能跑」
+的真实图景：软件渲染路径可行性 + 兼容驱动基线 + 分辨率缩放曲线。
+
+### 软件渲染路径调查（本机 Windows ARM64 实证）
+- **渲染驱动探针**（`--rendering-driver` 实测）：`opengl3` → method **gl_compatibility**
+  （NVIDIA GL ICD，硬件加速）；`opengl3_angle` → gl_compatibility（ANGLE/D3D11 → NVIDIA，
+  硬件）；`d3d12` → forward_plus；默认 `vulkan` → forward_plus。`--rendering-method`
+  的方法名为 **gl_compatibility**（非 compatibility）。
+- **真软件光栅化不可达**：无 llvmpipe（Windows 不带软件 GL ICD，NVIDIA ICD 为硬件）、
+  无 lavapipe（`C:/Windows/System32/vulkan/icd.d/` 空）、Godot 4 不自带软件光栅器
+  （headless dummy 为 no-op 桩，非光栅化）。ANGLE 亦回落 NVIDIA D3D11（硬件）。
+  → **最软件化可达配置 = gl_compatibility（opengl3/opengl3_angle）**，本机仍为 NVIDIA 硬件加速。
+- **分辨率缩放杠杆**（harness 扩展）：`YUKIKAZE_PERF_SCALE=<0.25~1.0>`——
+  content_scale_mode=2（CONTENT_SCALE_MODE_VIEWPORT，4.8 枚举实证；1=CANVAS_ITEMS）
+  + factor + 显式 content_scale_size=窗口×scale（factor 不自动推算 css，实测）。
+  低分辨率光栅化后上采样窗口。驱动/方法/vsync/分辨率走命令行
+  （`--rendering-driver opengl3`、`--disable-vsync`、`--resolution 1280x720`）。
+
+### 低配基线（gl_compatibility + scale 0.5 = 640×360 光栅化，vsync off 无封顶，
+### terrain 129² 默认，1280×720 窗口；两遍独立 10s 运行，机器有并发负载 → ±10-25% 波动）
+| mode | fps_avg（遍1/遍2/均值） | fps_min | fps_p95 | primitives | visible_instances |
+|---|---|---|---|---|---|
+| title | 2076 / 1722 / ~1899 | 1329 | 3252 | 0（UI-only） | 1 |
+| recon | 584 / 600 / ~592 | 384 | 638 | 43971 | 414 |
+| faf | 426 / 343 / ~384 | 312 | 452 | 39772 | 314 |
+| banshee | 551 / 450 / ~501 | 425 | 612 | 56351 | 425 |
+
+最重模式（banshee 56.4k 三角形）最差一遍 450 fps = 60 目标 **7.5×**；全模式最差 343 fps
+= **5.7×**。vsync 开（W16a 同律）时封顶 ~60——本表为无封顶真实能力。
+
+### 分辨率缩放曲线（banshee，gl_compatibility，vsync off）
+| scale | 光栅化 | fps（遍1/遍2） |
+|---|---|---|
+| 0.25 | 320×180 | 515 |
+| 0.5 | 640×360 | 551 / 450 |
+| 0.75 | 960×540 | 512 |
+| 1.0 | 1280×720 | 501 / 521（8s 遍 403） |
+
+**曲线平坦（0.25→1.0 仅 ~±10% 且噪声主导）→ 瓶颈非填充率，为 draw-call/每帧开销**
+（425 可见实例 ≈ 425 draw call @ GL）——与 W16a backlog「draw-call 压缩优先」一致。
+驱动对照（scale 1.0，banshee）：vulkan forward+ ~585 vs gl_compatibility ~475-501
+→ 兼容驱动开销 ~1.2×（可接受）。CPU-only 对照（dummy 驱动，banshee）：1121 fps
+→ CPU 逻辑非瓶颈；光栅化 + 驱动提交为成本主体。
+
+### README「低配机也能跑」判定
+- **本机成立且余量大**：兼容驱动 + 640×360 全模式 ≥343 fps（5.7× 目标）；vsync 开 ~60。
+- **真低配（核显/旧 GPU）外推**（推断，非本机实测——无软件路径可测）：游戏为 draw-call
+  bound（非填充率 bound）→ 单纯降分辨率收益有限（曲线平坦实证）；弱 GPU 上 1280×720
+  可能跌破 60，640×360 + 兼容驱动在 5.7× 余量下大概率维持——**主张成立，但低配优化的
+  真正杠杆是 draw-call 压缩**（设施合并 df2f807 先例 / 敌机 LOD / 实例化 / YUKIKAZE_CULLTEST
+  剔除钩子），其次才是分辨率缩放 + terrain 网格（YUKIKAZE_TERRAIN_GRID=65）+ 喷焰 perfLevel 门控。
+- **「低配模式」开关建议**（记录，未实现）：值得做——组合 content_scale 0.5-0.75 +
+  TERRAIN_GRID 65 + perfLevel 喷焰门控（已有）+ CULLTEST 剔除（钩子已留）；预期收益以
+  draw-call 削减为主（合并/LOD/剔除），分辨率缩放为次（曲线平坦实证）。实现归属 main.gd
+  所有者（设置面板 + 环境变量注入，与 YUKIKAZE_PERF_* 同律）。
+
+### 工具与复现
+- `tools/perf_harness.gd` 扩展（YUKIKAZE_PERF_SCALE + JSON 增 scale/content_scale_mode/
+  content_scale_size/window_size/viewport_size/rendering_method/rendering_driver/video_adapter；
+  默认 scale=1.0 不锁定 → W16a 行为不变，向后兼容）。配置标志方案（非新工具文件）。
+- 复现：`YUKIKAZE_PERF_MODE=<mode> YUKIKAZE_PERF_SCALE=0.5 YUKIKAZE_PERF_OUT=<json>
+  C:\pinoeer\tools\godot\godot.exe --path <godot dir> --rendering-driver opengl3
+  --disable-vsync --resolution 1280x720 res://tools/perf_harness.tscn`。
+- 度量怪癖（沿 W16a）：primitives = ArrayMesh 三角形和（PrimitiveMesh/BoxMesh 无
+  surface_get_array_len → 计 0，与 W16a 同律可比）；mode 0 时 content_scale_size 字段
+  报告陈旧值（1152×648），实际光栅化尺寸看 viewport_size；mode 2 时光栅化尺寸 = css。
