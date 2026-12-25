@@ -12,6 +12,7 @@
 extends SceneTree
 
 const TO := preload("res://scripts/hud/tactical_overlay.gd")
+const HP := preload("res://scripts/hud/hud_panel.gd")
 
 const CAM := {
 	"pos": { "x": 0.0, "y": 0.0, "z": 0.0 },
@@ -36,6 +37,7 @@ func _init() -> void:
 func _run() -> void:
 	_t_a()
 	_t_b()
+	_t_d()
 	# CanvasLayer _ready 延迟到首帧——_t_c 内部 add_child 后等一帧（scene_test 同律）
 	await _t_c()
 	print("window_size_test: ", _fails, " failure(s)")
@@ -74,6 +76,25 @@ func _t_b() -> void:
 	# 底边距常量与修复值一致（回归护栏：误改回 8 即红）
 	_ck(absf(rcy - (720.0 - 18.0 - 78.0 - RADAR_BOTTOM_PAD)) < 1e-6,
 		"b: radar_layout bottom pad == 32 (got %.4f)" % (720.0 - rcy - 18.0 - 78.0))
+
+func _t_d() -> void:
+	# gap-1：顶栏邻接修复——800×600 最坏 case status/mission/armament 互不接触；
+	# ≥900 intended position 保留（默认宽 340 居中不变）；800 收缩宽 == 300。
+	var r8: Dictionary = HP.top_panel_rects(800.0)
+	var s8: Rect2 = r8.status
+	var m8: Rect2 = r8.mission
+	var a8: Rect2 = r8.armament
+	_ck(s8.end.x < m8.position.x,
+		"gap-1: status/mission touch-free at 800 (status end %.1f vs mission start %.1f)" % [s8.end.x, m8.position.x])
+	_ck(m8.end.x < a8.position.x,
+		"gap-1: mission/armament touch-free at 800 (mission end %.1f vs armament start %.1f)" % [m8.end.x, a8.position.x])
+	_ck(absf(float(r8.mw) - 300.0) < 1e-9,
+		"gap-1: mission shrunk to 300 at 800 (got %.1f)" % float(r8.mw))
+	for w in [900.0, 1280.0, 1920.0]:
+		var r: Dictionary = HP.top_panel_rects(w)
+		var m: Rect2 = r.mission
+		_ck(absf(float(r.mw) - 340.0) < 1e-9 and absf(m.position.x - (w / 2.0 - 170.0)) < 1e-9,
+			"gap-1: intended mission position preserved at %.0f (mw %.1f mx %.1f)" % [w, float(r.mw), m.position.x])
 
 func _t_c() -> void:
 	# 合成视口注入（与 tactical_overlay_test 同律：feed extras vp_w/vp_h）

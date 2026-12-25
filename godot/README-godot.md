@@ -1894,7 +1894,8 @@ _apply_opts()（既有 ConfigFile user://yukikaze_opts.cfg 持久化链 + opts_c
 
 **验证**：scene_test T25——选择器存在（5 项 OptionButton 递归搜索）、1920×1080
 立即应用、持久化回环（存 res=2 → _boot_apply_resolution 还原 1600×900）、全屏挂起
-交互（全屏中应用 1280×720 挂起 → 退全屏还原）；25/25；40/40 套件全绿（含
+交互（全屏中应用 1280×720 挂起 → 退全屏还原）；25/25；40/40 套件全绿（计数调和：
+sibling tip 时 39/39 + yuki-audit gap-2 presentation_interaction_test = 40/40，全绿；含
 yuki-audit window_size_test/label 修复——无新增失败）；--quit exit 0；--import 零告警。
 **截图**：boot 存储 1600×900 → 窗口以 1600×900 开启、标题显示「分辨率 1600×900」
 （win_title_1600.png 读验）；重导出 Windows exe → 标题含选择器（win_exe_title.png，

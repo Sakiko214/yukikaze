@@ -17,6 +17,21 @@ class_name HudPanel
 extends CanvasLayer
 
 const M := 18
+
+## 顶三面板几何（gap-1 回归参照——window_size_test 断言 800×600 不接触 / ≥900 位置
+## 保留；绘制路径与测试同源）。status 固定 (M, M, 224, 104)；armament 右锚
+## (W-M-190, M, 190, 96)；mission 顶中默认宽 340——W < 840 时收缩至
+## W-2*(M+224)-16（floor 240），保证 status 右缘 (M+224) 与 mission 左缘 ≥8px 间距；
+## W ≥ 900 默认保留（intended position 不变）；W < 740 为已知 cosmetic 限制。
+static func top_panel_rects(vp_w: float) -> Dictionary:
+	var status := Rect2(float(M), float(M), 224.0, 104.0)
+	var mw := 340.0
+	var mw_max := vp_w - 2.0 * (float(M) + 224.0) - 16.0
+	if mw_max < mw:
+		mw = maxf(mw_max, 240.0)
+	var mission := Rect2(vp_w / 2.0 - mw / 2.0, float(M), mw, 44.0)
+	var armament := Rect2(vp_w - float(M) - 190.0, float(M), 190.0, 96.0)
+	return { "status": status, "mission": mission, "armament": armament, "mw": mw }
 const COL := {
 	"main": Color(0xa8, 0xf0, 0xff),
 	"teal": Color(0x58, 0xd6, 0xc2),
@@ -255,9 +270,11 @@ func _draw_content(c: Control) -> void:
 	_value(c, rx + 42.0, M + 75.0, str(D.get("flr_str", "")), COL.dim if float(D.get("flareCd", 0.0)) > 0.0 else COL.main, 11)
 	_segbar(c, rx + 42.0, M + 81.0, 92.0, 4.0, float(D.get("flr_cd_frac", 0.0)), 10, COL.amber)
 	_label(c, rx + 10.0, M + 88.0, "自由开火 // FREE FIRE", COL.amber, 9)
-	# 顶部中央任务/航向/警告
-	var mw := 340.0
-	var mx := W / 2.0 - mw / 2.0
+	# 顶部中央任务/航向/警告（gap-1：几何经 top_panel_rects——窄宽收缩 mw 避让
+	# 左上 status 面板；W ≥ 900 默认 340 保留）
+	var tr_m: Dictionary = top_panel_rects(W)
+	var mw := float(tr_m.mw)
+	var mx := float((tr_m.mission as Rect2).position.x)
 	var my := float(M)
 	_panel(c, mx, my, mw, 44.0)
 	_label(c, mx + 10.0, my + 16.0, str(D.get("mission_title", "")), COL.main, 9)
