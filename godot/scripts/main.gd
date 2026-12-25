@@ -45,6 +45,7 @@ const TouchStickCls := preload("res://scripts/input/touch_stick.gd")
 const WorldTextsCls := preload("res://scripts/game/world_texts.gd")
 const MouseAimLawCls := preload("res://scripts/game/mouse_aim_law.gd")
 const FacilitiesCls := preload("res://scripts/world/facilities.gd")
+const TitleUICls := preload("res://scripts/game/title_ui.gd")
 const LowSpecCls := preload("res://scripts/game/low_spec.gd")
 const EnemyModelCls := preload("res://scripts/model/enemy_model.gd")
 # W18：导出 exe 性能钩子——与 tools/perf_harness.gd（yuki-audit 所有，勿改）同构：
@@ -237,6 +238,7 @@ func _ready() -> void:
 				"perf_%s.json" % (_perf_mode if _perf_mode != "" else "game"))
 		if _perf_mode != "" and _perf_mode != "title":
 			call_deferred("_perf_start_mode")
+	_boot_apply_resolution()
 	if _full_arg or OS.get_environment("YUKIKAZE_FULL") == "1":
 		_win_size_saved = DisplayServer.window_get_size()
 		_win_pos_saved = DisplayServer.window_get_position()
@@ -401,6 +403,7 @@ func _setup_title() -> void:
 	layer.add_child(_title)
 	_title.set("_shot_pending", false)      # 嵌入时截图钩子归 main（standalone 预览仍归 title_ui）
 	_title.mode_start.connect(_on_mode_start)
+	_title.opts_changed.connect(_on_title_opts)
 	# CanvasLayer 父级下 Control 锚点退化（size 0 → 子 PRESET_CENTER 挤到左上，实证）——
 	# 显式 TOP_LEFT 锚 + 视口尺寸 rect + resize 跟随（title_ui.gd 只读，从 main 侧修）。
 	_title.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -494,6 +497,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		# W23(e)：仅摇杆指针的 drag 驱动杆量；其他区域 drag 不动杆
 		if ev_d.index == _touch_stick_idx:
 			_touch_vec = _touch.stick_vector(ev_d.position - _touch_origin)
+
+## Windows QoL：标题分辨率选择器接线——启动帧前应用存储分辨率；
+## opts_changed 即时应用（窗口态立即 set_size；全屏态挂起至退出全屏还原）。
+## 与 F11/Alt+Enter（模式）及 low-spec content_scale（内容光栅缩放）正交无冲突。
+func _boot_apply_resolution() -> void:
+	_apply_title_resolution(int(TitleUICls.opts_load().get("res", 0)))
+
+func _apply_title_resolution(i: int) -> void:
+	if i < 0 or i >= TitleUICls.RES_SIZES.size():
+		return
+	var sz: Vector2i = TitleUICls.RES_SIZES[i]
+	if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN:
+		# 全屏中：挂起——退出全屏时 _toggle_fullscreen 还原此尺寸
+		_win_size_saved = sz
+	elif DisplayServer.window_get_size() != sz:
+		DisplayServer.window_set_size(sz)
+
+func _on_title_opts(o: Dictionary) -> void:
+	_apply_title_resolution(int(o.get("res", 0)))
 
 ## Windows QoL：F11 / Alt+Enter 全屏切换（记住窗口尺寸/位置以便还原）。
 func _toggle_fullscreen() -> void:

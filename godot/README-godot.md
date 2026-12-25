@@ -1876,3 +1876,26 @@ low_spec perf_level_target 取 max 叠加，交互自洽。
 
 **验证**：scene_test 24/24；39/39 套件全绿（无新增失败）；--headless --quit
 exit 0；--import 零告警；导出 exe 窗口化标题截图 + 全屏截图读验。
+
+## WINDOWS QoL — 标题分辨率选择器 + 持久化 (DONE, scene_test 25/25)
+
+**选择器（title_ui.gd）**：RES_ITEMS/RES_SIZES 常量五档——窗口默认(1152×648)/
+1280×720/1600×900/1920×1080/2560×1440；OptionButton 复用难度下拉控件模式，行
+「分辨率」插入设置盒（难度行后、HUD 行前）。item_selected → opts["res"]=i →
+_apply_opts()（既有 ConfigFile user://yukikaze_opts.cfg 持久化链 + opts_changed 信号）。
+
+**main.gd 接线**：opts_changed → _on_title_opts → _apply_title_resolution(i)：
+窗口态立即 DisplayServer.window_set_size；**全屏态挂起**——写 _win_size_saved，
+退出全屏由 _toggle_fullscreen 还原（F11/Alt+Enter 状态不被破坏）。_boot_apply_resolution()
+于 _ready 首帧前读存储分辨率并应用（游戏以用户选择尺寸开启）。
+
+**交互文档**：分辨率=窗口尺寸；F11/Alt+Enter=显示模式；low-spec content_scale=
+内容光栅缩放（窗口尺寸 × factor）——三层正交无冲突；全屏中改分辨率挂起至退出。
+
+**验证**：scene_test T25——选择器存在（5 项 OptionButton 递归搜索）、1920×1080
+立即应用、持久化回环（存 res=2 → _boot_apply_resolution 还原 1600×900）、全屏挂起
+交互（全屏中应用 1280×720 挂起 → 退全屏还原）；25/25；40/40 套件全绿（含
+yuki-audit window_size_test/label 修复——无新增失败）；--quit exit 0；--import 零告警。
+**截图**：boot 存储 1600×900 → 窗口以 1600×900 开启、标题显示「分辨率 1600×900」
+（win_title_1600.png 读验）；重导出 Windows exe → 标题含选择器（win_exe_title.png，
+配置回默认后显示「窗口默认」）读验。

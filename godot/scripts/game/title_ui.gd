@@ -18,13 +18,18 @@ const OPTS_PATH := "user://yukikaze_opts.cfg"
 signal mode_start(mode: String, banshee: bool)
 signal opts_changed(opts: Dictionary)
 
-var opts: Dictionary = {"sens": 1.0, "vol": 0.6, "diff": "normal", "hud": true, "invert_y": false}
+# Windows QoL 分辨率选择：索引 0 = 窗口默认（1152×648）；1-4 = 常见 Windows 分辨率。
+const RES_ITEMS: Array = ["窗口默认", "1280×720", "1600×900", "1920×1080", "2560×1440"]
+const RES_SIZES: Array = [Vector2i(1152, 648), Vector2i(1280, 720), Vector2i(1600, 900),
+	Vector2i(1920, 1080), Vector2i(2560, 1440)]
+
+var opts: Dictionary = {"sens": 1.0, "vol": 0.6, "diff": "normal", "hud": true, "invert_y": false, "res": 0}
 var _shot_path := ""
 var _shot_frames := -1
 var _shot_pending := false
 
 static func opts_load() -> Dictionary:
-	var d := {"sens": 1.0, "vol": 0.6, "diff": "normal", "hud": true, "invert_y": false}
+	var d := {"sens": 1.0, "vol": 0.6, "diff": "normal", "hud": true, "invert_y": false, "res": 0}
 	var cf := ConfigFile.new()
 	if cf.load(OPTS_PATH) == OK:
 		d["sens"] = clampf(float(cf.get_value("opts", "sens", 1.0)), 0.5, 2.5)   # 上游 5605 钳制
@@ -33,6 +38,7 @@ static func opts_load() -> Dictionary:
 		d["diff"] = diff if ["easy", "normal", "hard"].has(diff) else "normal"
 		d["hud"] = bool(cf.get_value("opts", "hud", true))
 		d["invert_y"] = bool(cf.get_value("opts", "invert_y", false))
+		d["res"] = clampi(int(cf.get_value("opts", "res", 0)), 0, RES_SIZES.size() - 1)
 	return d
 
 static func opts_save(d: Dictionary) -> void:
@@ -42,6 +48,7 @@ static func opts_save(d: Dictionary) -> void:
 	cf.set_value("opts", "diff", str(d.get("diff", "normal")))
 	cf.set_value("opts", "hud", bool(d.get("hud", true)))
 	cf.set_value("opts", "invert_y", bool(d.get("invert_y", false)))
+	cf.set_value("opts", "res", clampi(int(d.get("res", 0)), 0, RES_SIZES.size() - 1))
 	cf.save(OPTS_PATH)
 
 func _ready() -> void:
@@ -140,6 +147,18 @@ func _build_ui() -> void:
 	diff_row.add_child(diff)
 	diff.item_selected.connect(func(i: int):
 		opts["diff"] = ["easy", "normal", "hard"][i]
+		_apply_opts())
+	# 分辨率（Windows QoL；窗口尺寸=选择值；全屏下挂起至退出全屏生效）
+	var res_row := HBoxContainer.new()
+	opt_box.add_child(res_row)
+	res_row.add_child(_lbl("分辨率"))
+	var res := OptionButton.new()
+	for item_s in RES_ITEMS:
+		res.add_item(str(item_s))
+	res.selected = clampi(int(opts.get("res", 0)), 0, RES_SIZES.size() - 1)
+	res_row.add_child(res)
+	res.item_selected.connect(func(i: int):
+		opts["res"] = i
 		_apply_opts())
 	# HUD / invertY
 	var chk_row := HBoxContainer.new()

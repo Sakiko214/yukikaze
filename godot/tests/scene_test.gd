@@ -635,12 +635,63 @@ func _run_tests() -> void:
 	OS.set_environment("YUKIKAZE_LOWSPEC", "")
 	root.remove_child(main_ls)
 	main_ls.free()
+	# T25 — Windows QoL：分辨率选择器（存在/应用/持久化/全屏交互）
+	const TUICLS := preload("res://scripts/game/title_ui.gd")
+	var t25: Node = main.get_node_or_null("TitleLayer/TitleUI")
+	var res_btn25: OptionButton = null
+	if t25 != null:
+		var stack25: Array = [t25]
+		while not stack25.is_empty() and res_btn25 == null:
+			var cur25: Node = stack25.pop_back()
+			if cur25 is OptionButton and (cur25 as OptionButton).get_item_count() == 5:
+				res_btn25 = cur25
+			for c25 in cur25.get_children():
+				stack25.append(c25)
+	if t25 == null or res_btn25 == null:
+		_fail("T25", "resolution selector OptionButton (5 items) missing on title")
+	else:
+		main._apply_title_resolution(3)     # 1920×1080 窗口态立即应用
+		for i in 2:
+			await process_frame
+		if DisplayServer.window_get_size() != Vector2i(1920, 1080):
+			_fail("T25", "window size not applied: %s" % str(DisplayServer.window_get_size()))
+		else:
+			# 持久化回环：存 res=2 → 启动应用函数还原 1600×900
+			var od25: Dictionary = TUICLS.opts_load()
+			od25["res"] = 2
+			TUICLS.opts_save(od25)
+			main._boot_apply_resolution()
+			for i in 2:
+				await process_frame
+			if DisplayServer.window_get_size() != TUICLS.RES_SIZES[2]:
+				_fail("T25", "boot-apply did not restore stored resolution")
+			else:
+				# 全屏交互：全屏中应用挂起；退出全屏还原新尺寸
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+				main._apply_title_resolution(1)      # 1280×720 挂起
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+				for i in 2:
+					await process_frame
+				if DisplayServer.window_get_size() != TUICLS.RES_SIZES[1]:
+					_fail("T25", "fullscreen-pending resolution not applied on exit: %s" %
+						str(DisplayServer.window_get_size()))
+				else:
+					var od25b: Dictionary = TUICLS.opts_load()
+					if int(od25b.get("res", -1)) != 2:
+						_fail("T25", "persistence key res lost")
+					else:
+						od25b["res"] = 0
+						TUICLS.opts_save(od25b)
+						main._apply_title_resolution(0)
+						for i in 2:
+							await process_frame
+						_pass("T25 (selector exists + apply + persist round-trip + fullscreen interaction)")
 	# harness false-green guard
-	if results.size() != 24:
+	if results.size() != 25:
 		failures += 1
 		print("FAIL harness: only %d tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (24 tests)")
+		print("ALL PASS (25 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)
