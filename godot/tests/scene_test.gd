@@ -449,12 +449,55 @@ func _run_tests() -> void:
 					_fail("T19", "record did not expire per life law")
 				else:
 					_pass("T19 (world text produce → overlay → wrap shift → expiry)")
+	# T20 — G4：mouse_aim 律（F 切换 / 杆量手算 / frozen 集 / 解锁重置）
+	const MAL := preload("res://scripts/game/mouse_aim_law.gd")
+	main._mf_state["mouse_aim"] = {"on": true}
+	main._mouse_aim_toggle()
+	if bool(main._mf_state.get("mouse_aim", {}).get("on", true)):
+		_fail("T20", "F toggle did not flip mouse_aim off")
+	else:
+		main._mouse_aim_toggle()
+		if not bool(main._mf_state["mouse_aim"]["on"]):
+			_fail("T20", "F toggle did not flip mouse_aim on")
+		else:
+			main._mf_state["mode"] = "faf"
+			main._mf_state["state"] = "playing"
+			main._mf_state["mstick"] = {"rx": 0.0, "ry": 0.0, "x": 0.0, "y": 0.0, "hold": 0.0}
+			var ev20: Dictionary = MAL.apply_mouse_aim(main._mf_state,
+				Vector2(100.0, 50.0), true, "faf", "playing")
+			var ms20: Dictionary = main._mf_state["mstick"]
+			if absf(float(ms20.get("rx", 0.0)) - 0.21) > 1e-3 \
+					or absf(float(ms20.get("ry", 0.0)) - (-0.105)) > 1e-3 \
+					or absf(float(ms20.get("hold", 0.0)) - 0.15) > 1e-6:
+				_fail("T20", "stick law mismatch: %s" % str(ms20))
+			else:
+				main._mf_state["photo_cam"] = {"on": true}
+				var ev20f: Dictionary = MAL.apply_mouse_aim(main._mf_state,
+					Vector2(100.0, 50.0), true, "faf", "playing")
+				if not bool(ev20f.get("frozen", false)):
+					_fail("T20", "photo cam did not freeze mouse flight")
+				else:
+					main._mf_state["photo_cam"] = {"on": false}
+					var ev20u: Dictionary = MAL.apply_mouse_aim(main._mf_state,
+						Vector2(100.0, 50.0), false, "faf", "playing")
+					if str(ev20u.get("gated", "")) != "unlocked":
+						_fail("T20", "unlocked gate missing")
+					else:
+						var ev20r: Dictionary = MAL.pointerlock_law(main._mf_state,
+							false, false, false, "faf", "playing")
+						if not bool(ev20r.get("reset", false)) \
+								or absf(float(main._mf_state["mstick"].get("rx", 0.0))) > 1e-9 \
+								or absf(float(main._mf_state["mstick"].get("ry", 0.0))) > 1e-9:
+							_fail("T20", "unlock did not reset stick")
+						else:
+							_pass("T20 (F toggle + stick law + frozen + unlock reset)")
+	main._mf_state["mode"] = "recon"
 	# harness false-green guard
-	if results.size() != 19:
+	if results.size() != 20:
 		failures += 1
 		print("FAIL harness: only %d/7 tests recorded: %s" % [results.size(), str(results)])
 	if failures == 0:
-		print("ALL PASS (19 tests)")
+		print("ALL PASS (20 tests)")
 		quit(0)
 	else:
 		print("FAILURES: ", failures)

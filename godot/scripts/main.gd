@@ -43,6 +43,7 @@ const PhotoObsCls := preload("res://scripts/camera/photo_obs.gd")
 const AnomalyTutorialCls := preload("res://scripts/game/anomaly_tutorial.gd")
 const TouchStickCls := preload("res://scripts/input/touch_stick.gd")
 const WorldTextsCls := preload("res://scripts/game/world_texts.gd")
+const MouseAimLawCls := preload("res://scripts/game/mouse_aim_law.gd")
 
 const GRID_DEFAULT := 129                  # headless 实测 352² 构建 9.9s > 3s → 默认 129²；
                                            # YUKIKAZE_TERRAIN_GRID=352 恢复上游密度（~10s 一次性）
@@ -142,6 +143,8 @@ var _touch_vec := Vector2.ZERO
 var _pause_layer: CanvasLayer
 var _anom_nodes: Dictionary = {}
 var _road_node: Node3D
+var _mouse_delta := Vector2.ZERO
+var _mouse_click := false
 var _respawn_pending := false
 var _respawn_t := 0.0
 var _prev_dying: Dictionary = {}
@@ -269,6 +272,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				MissionFlow.toggle_pause(_mf_state)
 				_consume_mf_events()
+			KEY_F:
+				_mouse_aim_toggle()
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_mouse_delta += event.relative
+	if event is InputEventMouseButton and event.pressed:
+		_mouse_click = true
 	if event is InputEventScreenTouch:
 		var ev_t: InputEventScreenTouch = event
 		var vw := get_viewport().get_visible_rect().size.x
@@ -321,7 +330,49 @@ func _resume_from_pause() -> void:
 func _to_title() -> void:
 	get_tree().reload_current_scene()
 
-## G1/W12：通讯通道统一出口——radio.push + 屏幕空间文字（上游 addTextP 同位）。
+## G4：F 键切换鼠标瞄准（上游 5733-5736）+ 指针锁定请求。
+func _mouse_aim_toggle() -> void:
+	var ev: Dictionary = MouseAimLawCls.toggle_mouse_aim(_mf_state)
+	_push_comm("SYS", str(ev.get("text", "")), "info")
+	if bool(ev.get("request_pointer_lock", false)):
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	else:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+## G4：frozen 集状态镜像——law 契约键（photo_cam/obs_cam/tgt_cam/pod.cam/faf_look）
+## 由表现层状态每帧同步。
+func _sync_mouse_aim_state() -> void:
+	if _photo != null:
+		_mf_state["photo_cam"] = {"on": bool(_photo.photo_on)}
+		_mf_state["obs_cam"] = {"on": bool(_photo.obs_on)}
+		_mf_state["tgt_cam"] = {"on": bool(_photo.tgt_on)}
+	else:
+		_mf_state["photo_cam"] = {"on": false}
+		_mf_state["obs_cam"] = {"on": false}
+		_mf_state["tgt_cam"] = {"on": false}
+	_mf_state["pod"] = {"cam": bool(_mf_state.get("pod", {}).get("cam", false))} \
+		if _mf_state.has("pod") else {"cam": false}
+	var flk: Dictionary = _mf_state.get("fafLook", {"on": false, "yaw": 0.0, "pitch": 0.0})
+	_mf_state["faf_look"] = flk
+
+## G4：鼠标飞行律消费（FAF ∧ playing ∧ 指针锁定；frozen 集门控）。
+func _mouse_aim_tick(delta: float) -> void:
+	if _glue == null or not bool(_glue.faf_active):
+		return
+	_sync_mouse_aim_state()
+	var locked := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var ev: Dictionary = MouseAimLawCls.apply_mouse_aim(_mf_state, _mouse_delta,
+		locked, str(_mf_state.get("mode", "")), str(_mf_state.get("state", "")))
+	_mouse_delta = Vector2.ZERO
+	var ple: Dictionary = MouseAimLawCls.pointerlock_law(_mf_state, locked,
+		false, _mouse_click, str(_mf_state.get("mode", "")), str(_mf_state.get("state", "")))
+	_mouse_click = false
+	if not str(ple.get("text", "")).is_empty():
+		_push_comm("SYS", str(ple.get("text", "")), "info")
+	if bool(ple.get("request_lock", false)):
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+## G4：通讯通道统一出口——radio.push + 屏幕空间文字（上游 addTextP 同位）。
 func _push_comm(callsign: String, text: String, kind: String) -> void:
 	_combat.radio.push(callsign, text, kind)
 	WorldTextsCls.produce_screen_text(_combat.st, text)
@@ -889,6 +940,7 @@ func _p2d_post_tick(delta: float, held: Dictionary, just: Dictionary, prev_agl: 
 			"fire": bool(held.get("gun", false)),
 			"flare": bool(held.get("flare", false)),
 		}
+		_mouse_aim_tick(delta)          # G4：鼠标瞄准杆量先于 faf flight 律
 		var fe: Dictionary = FafModeCls.update_faf_world(_mf_state, delta, fheld)
 		var fp: Dictionary = _mf_state["player"]
 		fp["x"] = float(fp["pos"].x)       # HUD/kill-mark 读 x/y/z 浮点键

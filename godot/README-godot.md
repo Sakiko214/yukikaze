@@ -1310,3 +1310,30 @@ vsync 封顶 ~60；banshee 三角形量最大（56.3k），为低配首优化目
 - 喷焰门控已有（perfLevel）；terrain 网格密度 YUKIKAZE_TERRAIN_GRID 默认 129 已下调。
 - 视锥/遮挡剔除候选：main.gd YUKIKAZE_CULLTEST 钩子已留（W10-W17 所有者）。
 - draw-call 压缩：可见实例 422-433（recon/banshee）为合并优先对象。
+
+## G4 闭合 — faf 鼠标瞄准接线 (DONE, scene_test 20/20)
+
+**F 键切换**：main `_mouse_aim_toggle()` → `MouseAimLaw.toggle_mouse_aim(mf_state)`
+（上游 5733-5736：ON/OFF 文本 + request_pointer_lock）；文本经 _push_comm 上通讯栏；
+on → MOUSE_MODE_CAPTURED，off → VISIBLE（关 = 键盘/摇杆飞）。KEY_F 挂 _unhandled_input。
+
+**杆量律消费**：main `_mouse_aim_tick(delta)`（仅 faf_active 时）每帧先于
+`update_faf_world` 执行：`MouseAimLaw.apply_mouse_aim(mf_state, _mouse_delta, locked,
+mode, state)` —— 模块内部即经 `MouseLook.apply_look`（sens 钳 0.5..2.5 + invertY 翻转 y_dir）
+再乘 `clamp(cam_fov/67,0.5,1)` 与 0.0021 累加 mstick（rx += / ry −=，钳 ±1，hold 0.15），
+与 faf_mode.apply_mouse_look 同构且**不二次调用**（无双重翻转）。鼠标增量在
+_unhandled_input 于指针锁定态累计（InputEventMouseMotion.relative）。键盘/摇杆飞行在
+mouse_aim OFF 时保持不变（frozen 集 ¬mouseAim.on 门控）。
+
+**frozen 集镜像**：law 契约键 photo_cam/obs_cam/tgt_cam/pod.cam/faf_look 由表现层状态
+每帧同步（_sync_mouse_aim_state：_photo 三模式开关 + fafLook 镜像）。
+
+**指针锁律**：每帧 `MouseAimLaw.pointerlock_law(state, locked, lock_error, click, …)`：
+解锁 → reset_mouse_aim 防粘杆；锁定失败且 faf playing → "指针锁定失败 // 点击画布重试"
+通讯行；点击再锁条件（faf ∧ playing ∧ ¬locked ∧ mouseAim.on）→ 重新 CAPTURED
+（InputEventMouseButton 置 _mouse_click）。
+
+**验证**：scene_test 20/20（T20：F 双向切换 + 手算杆量 rx=0.21/ry=−0.105/hold=0.15 +
+photo 冻结 + unlocked 门 + 解锁重置）；34/34 套件绿 + enemy_parity 21 FAIL 为 HEAD
+既有红（yuki-input 在途，无新增失败）；--headless --quit exit 0；--import 零告警；
+DEMO=5 FAF 回归截图与基线一致（跑道/塔台/机库/接地 + 喷焰 + FAF 教程通讯行）。
