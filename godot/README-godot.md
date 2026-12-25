@@ -733,3 +733,36 @@ updateFafFlight 11915-12040 / fafAutoLock 12042-12070 / fafRespawn 12075 / updat
   (c) 巡航收敛 ≈sqrt(THRUST_MIL/DRAG_K)≈300 + 满杆角速度 ≤1.15/≤2.9；(d) 锁定爬坡/背向/超距/手动锁保活/死亡释放；
   (e) 撞地→2.2s 重生循环 + 宽限/弹药重置；(f) 种子确定性（同种子快照一致、异种子不同）。
   隔离注意：FlightModel 静态油门平滑态需 reset_statics()（c/f 测试内调用）。
+
+## TITLE / MISSION-FLOW port (DONE, mission_flow_test 5/5, title shot verified)
+
+`scripts/game/mission_flow.gd` — 纯逻辑状态机（menu/playing/paused/over）+ Unit F 清理集
+reset_game（dataBuf/dataLost/upState/jamAdapt/jamLvl/jamInterf/jamGlitch/wingCmd/
+manualLockTgt/pod/FL.assist/yuki 全字段/autorun 全字段/fakeEchoes/link 全字段+lastLinkState/
+relay(siegeCd 55)/envI(roadDist 99999/empCd 50)/player.ab/brake/rescueT/photoCam/obsCam/
+hudVisible=gameOpts.hud + 实体数组清空 + bgBanshee/bansheeRef/bossRef/mslTarget/lockT/
+player.scan*/director/jamSpawnCd；保留项 jamInterfCd/fakeEchoCd/upGain/flareN 按上游注释）。
+start_game(state, mode, banshee)：recon/banshee → startGame 路径（spawns/banner/text/tutorial
+事件 + player 初值 (0,10500,0)/speed 320/hp 100/shield 50/msl 12/inv 1.0/v(0,0,-120)/
+missionT 480|360）；faf → fafRestore/fafEnter 事件路径。end_game（state 门 + 结算文案 +
+best）；to_menu；toggle_pause（setMasterVol vol×0.25|vol ramp 0.3 + exit_pointer_lock 事件）。
+事件以数据发出（state["events"]：spawn/banner/text/set_master_vol/exit_pointer_lock/
+screen/mode/radio_reset/tutorial/restore_cam）。diffMul 0.7/1.35/1.0 + shieldRegenMul
+1.7/0.5/1.0（上游消费点在战斗/飞行单元接线——记录）。
+
+`scripts/game/title_ui.gd` — Control 标题屏：3 模式按钮（雪风侦察模式（10000m+）→
+mode_start("recon",false)；FAF 空战模式（低空）→ ("faf",false)；女妖观测 BANSHEE →
+("recon",true) = 上游 setMode('recon',true)）+ 选项（sens 0.5-2.5 step 0.1 / vol 0-1 step
+0.05 / 难度 简单-普通-困难 / HUD / 反转Y）+ ConfigFile user://yukikaze_opts.cfg 持久化
+（镜像 localStorage inkraid_opts 键；sens 载入钳制 0.5..2.5 = 上游 5605 同律）。CJK =
+主题默认字体系统回退（U5 实证）。独立预览：YUKIKAZE_SHOT/FRAMES → 截图 quit(0)。
+`scenes/title_preview.tscn` —  standalone 预览（main.gd 集成接线 deferred 至最终集成单元）。
+
+`tests/mission_flow_test.gd` 5/5：(a) 全循环+每转移事件+over 门不重入；(b) 脏状态→清理集全清；
+(c) ConfigFile 往返+钳制+bogus diff 回退；(d) 难度乘数；(e) recon/faf/banshee 路由+按钮等价。
+窗口截图 shot_title.png 实证：3 CJK 按钮+选项滑杆/选择/开关 CJK 正常渲染，且选项值 =
+测试写入的 ConfigFile 值（sens 1.3/vol 0.45/困难）——持久化活值生效。
+
+**套件状态**：17/18 绿（含本单元 mission_flow_test）；enemy_manager_test（3 asserts）、
+banshee_test（parse error）、faf_mode_test 为兄弟单元未提交 WIP（git ?? 未跟踪；yuki-audit
+mid-P3 / yuki-setup mid-Banshee / yuki-input mid-FAF）——非本单元引入。
