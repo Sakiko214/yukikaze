@@ -35,6 +35,12 @@ const BEAM_COLOR := Color(1.0, 0.227, 0.227, 0.85)      # 0xff3a3a α0.85（dkBe
 # 20km 取任务书示例值；仅隐藏池化视觉节点，AI/锁定（≤50km）不受影响。
 const CULL_DIST := 20000.0
 const CULL_DIST_SQ := CULL_DIST * CULL_DIST
+# W19 距离 LOD：<5km tier0 / 5-12km tier1 / 12-20km tier2 / >20km 剔除（CULL_DIST 外界）；
+# 换档迟滞 ±500m（阈值带两侧各 500m 内不换档防边界抖动）；节流 0.5s 防换档 thrash。
+const LOD_T1_NEAR := 5000.0
+const LOD_T2_NEAR := 12000.0
+const LOD_HYST := 500.0
+const LOD_THROTTLE := 0.5
 
 var st: Dictionary = {}
 var _pools: Dictionary = {}                # visual type → Array[Node3D]（free）
@@ -42,6 +48,7 @@ var _active: Array = []                    # [{node, owner(vid), kind}]
 var _beam_nodes: Dictionary = {}           # vid → MeshInstance3D（DK 激光束，每架复用）
 var _beam_free: Array = []
 var _vid_next := 1
+var _lod_timer := 0.0
 
 func _ready() -> void:
 	_ensure_state()
@@ -103,6 +110,78 @@ func tick(delta: float) -> void:
 	SpawnSystem.update_friendlies(st, delta)
 	SpawnSystem.update_director(st, delta)
 	_sync_visuals(delta)
+	_lod_timer += delta
+	if _lod_timer >= LOD_THROTTLE:
+		_lod_timer = 0.0
+		_apply_lod()
+
+# ---------------------------------------------------------------------------
+# W19 距离 LOD 换档（节流 0.5s；迟滞 ±500m；换 mesh 资源、节点池化保留）
+# ---------------------------------------------------------------------------
+
+static func _lod_tier(d: float) -> int:
+	if d < LOD_T1_NEAR:
+		return 0
+	if d < LOD_T2_NEAR:
+		return 1
+	if d < CULL_DIST:
+		return 2
+	return 2
+
+static func _lod_tier_hyst(d: float, cur: int) -> int:
+	if cur <= 0:
+		return 1 if d > LOD_T1_NEAR + LOD_HYST else 0
+	if cur == 1:
+		if d < LOD_T1_NEAR - LOD_HYST:
+			return 0
+		return 2 if d > LOD_T2_NEAR + LOD_HYST else 1
+	if d < LOD_T2_NEAR - LOD_HYST:
+		return 1
+	return 2
+
+func _apply_lod() -> void:
+	var pp_ref: Dictionary = st.get("player", {})
+	var pp_x := float(pp_ref.get("x", 0.0))
+	var pp_y := float(pp_ref.get("y", 0.0))
+	var pp_z := float(pp_ref.get("z", 0.0))
+	var vid_ent := {}
+	for gk in ["enemies", "friendlies"]:
+		for ent_v in st.get(gk, []):
+			var ed: Dictionary = ent_v
+			if bool(ed.get("alive", true)) and ed.has("_vid"):
+				vid_ent[int(ed["_vid"])] = ed
+	for e_v in _active:
+		var e: Dictionary = e_v
+		var ent: Dictionary = vid_ent.get(int(e["owner"]), {})
+		if ent.is_empty():
+			continue
+		var ex := float(ent.get("x", 0.0)) - pp_x
+		var ey := float(ent.get("y", 0.0)) - pp_y
+		var ez := float(ent.get("z", 0.0)) - pp_z
+		var d := sqrt(ex * ex + ey * ey + ez * ez)
+		if d > CULL_DIST:
+			continue
+		var cur := int(e.get("_lod", -1))
+		var nxt := _lod_tier_hyst(d, cur) if cur >= 0 else _lod_tier(d)
+		if nxt == cur:
+			continue
+		e["_lod"] = nxt
+		var node: Node3D = e["node"]
+		var body := node.get_node_or_null("model_body") as MeshInstance3D
+		if body == null:
+			continue
+		var part := EnemyModel.lod_part(String(e.get("vtype", "delta")), nxt)
+		body.mesh = part.mesh
+		var s := float(part.s)
+		body.scale = Vector3(s, s, s) if s < 1.0 else Vector3.ONE
+
+# 测试/集成观测：vid → 当前 LOD 档
+func lod_tiers() -> Dictionary:
+	var out := {}
+	for e_v in _active:
+		var e: Dictionary = e_v
+		out[int(e["owner"])] = int(e.get("_lod", 0))
+	return out
 
 # ---------------------------------------------------------------------------
 # 视觉类型映射 + 池
@@ -215,7 +294,7 @@ func _sync_visuals(delta: float) -> void:
 			var node: Node3D
 			if entry.is_empty():
 				node = _acquire(vtype)
-				_active.append({"node": node, "owner": vid, "kind": kind, "vtype": vtype})
+				_active.append({"node": node, "owner": vid, "kind": kind, "vtype": vtype, "_lod": -1})
 				ed["obj"] = node
 			else:
 				node = entry["node"]

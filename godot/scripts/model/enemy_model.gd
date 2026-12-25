@@ -467,6 +467,7 @@ static func build(type: String) -> Node3D:
 		body.scale = Vector3(s, s, s)            # normalizeModel setScalar(s)
 	var grp := Node3D.new()
 	grp.name = "EnemyObj"
+	body.name = "model_body"
 	grp.add_child(body)
 	# 描边线（EdgesGeometry(geo,30) 等价；上游不随 normalizeModel 缩放——原样保留）
 	var edges := _edges_mesh(fill, EDGE_THRESHOLD_DEG)
@@ -498,9 +499,107 @@ static func build(type: String) -> Node3D:
 		grp.scale = Vector3(DK_SCALE, DK_SCALE, DK_SCALE)
 	return grp
 
+# ---------------------------------------------------------------------------
+# W19 距离 LOD：三档保真度（tier0 全量 / tier1 中去 greebles+边线+座舱细节 /
+# tier2 极简轮廓盒）。锚点/前向约定同构：同 _center_fill 枢轴（bbox 中心=原点）、
+# 同归一化标量 s（取自全量 fill，tier1/2 不重算 → 换档无缩放 pop）。
+# ---------------------------------------------------------------------------
+const LOD_AREA_MID := 0.35   # m²：小于此面积的三角形视为 greeble/边线/座舱细节（tier1 丢弃）
+
+static func _tri_area(a: Vector3, b: Vector3, c: Vector3) -> float:
+	return (b - a).cross(c - a).length() * 0.5
+
+static func _filter_fill(fill: Array, min_area: float) -> Array:
+	var out: Array = []
+	for t in fill:
+		var tri3: Array = t
+		if _tri_area(tri3[0], tri3[1], tri3[2]) >= min_area:
+			out.append([tri3[0], tri3[1], tri3[2]])
+	return out
+
+static func _box_fill(mn: Vector3, mx: Vector3) -> Array:
+	var a := Vector3(mn.x, mn.y, mn.z)
+	var b := Vector3(mx.x, mn.y, mn.z)
+	var c := Vector3(mx.x, mx.y, mn.z)
+	var d := Vector3(mn.x, mx.y, mn.z)
+	var e := Vector3(mn.x, mn.y, mx.z)
+	var f := Vector3(mx.x, mn.y, mx.z)
+	var g := Vector3(mx.x, mx.y, mx.z)
+	var h := Vector3(mn.x, mx.y, mx.z)
+	return [
+		[a, b, c], [a, c, d],          # -z
+		[e, g, f], [e, h, g],          # +z
+		[a, e, f], [a, f, b],          # -y
+		[d, c, g], [d, g, h],          # +y
+		[a, d, h], [a, h, e],          # -x
+		[b, f, g], [b, g, c],          # +x
+	]
+
+# {mesh, s} 缓存：manager 换档只换 mesh 资源（节点池化保留）
+static var _lod_part_cache: Dictionary = {}
+
+static func lod_part(type: String, lod: int) -> Dictionary:
+	var key := type + ":" + str(lod)
+	if _lod_part_cache.has(key):
+		return _lod_part_cache[key]
+	var fill_full: Array = _build_geo(type)
+	_center_fill(fill_full)
+	var norm := normalize_model_data(fill_full, NORMALIZE_MAX.x, NORMALIZE_MAX.y, NORMALIZE_MAX.z)
+	var s := float(norm["s"])
+	var fill: Array
+	if lod == 1:
+		fill = _filter_fill(fill_full, LOD_AREA_MID)
+	elif lod == 2:
+		var mn := Vector3(INF, INF, INF)
+		var mx := Vector3(-INF, -INF, -INF)
+		var box: Vector3 = norm["box"]
+		mn = -box * 0.5
+		mx = box * 0.5
+		fill = _box_fill(mn, mx)
+	else:
+		fill = fill_full
+	var mesh := GeometryHelpers.build_bucket_mesh(fill)
+	var part := {"mesh": mesh, "s": s}
+	_lod_part_cache[key] = part
+	return part
+
+static func build_lod(type: String, lod: int) -> Node3D:
+	if lod <= 0:
+		return build(type)
+	var grp := Node3D.new()
+	grp.name = "EnemyObj"
+	var part := lod_part(type, lod)
+	var body := MeshInstance3D.new()
+	body.name = "model_body"
+	body.mesh = part.mesh
+	body.material_override = _faction_material(type)
+	if float(part.s) < 1.0:
+		body.scale = Vector3(float(part.s), float(part.s), float(part.s))
+	grp.add_child(body)
+	if type == "ew" and lod == 1:
+		var cloud := MeshInstance3D.new()
+		cloud.name = "ew_cloud"
+		var sm := SphereMesh.new()
+		sm.radius = 9.0
+		sm.height = 18.0
+		sm.radial_segments = 12
+		sm.rings = 8
+		cloud.mesh = sm
+		cloud.material_override = _basic_material(EW_CLOUD)
+		grp.add_child(cloud)
+		var ring := MeshInstance3D.new()
+		ring.name = "ew_ring"
+		ring.mesh = _torus_mesh(7.0, 0.35, 6, 20)
+		ring.basis = Basis(Vector3(1.0, 0.0, 0.0), PI / 2.0)
+		ring.material_override = _basic_material(EW_RING)
+		grp.add_child(ring)
+	if type == "dk":
+		grp.scale = Vector3(DK_SCALE, DK_SCALE, DK_SCALE)
+	return grp
+
 # 模型清点（测试/报告用）：{nodes, meshes, tris, lines}
-static func inventory(type: String) -> Dictionary:
-	var grp := build(type)
+static func inventory(type: String, lod: int = 0) -> Dictionary:
+	var grp := build_lod(type, lod)
 	var nodes := 0
 	var meshes := 0
 	var tris := 0

@@ -1604,3 +1604,26 @@ ScreenDrag 仅摇杆索引驱动杆量；摇杆释放归零杆量（此前任意
 
 **验证**：touch_gameplay_test 5/5；38/38 套件全绿；--headless --quit exit 0；
 --import 零告警（.uid 随提交入库）。
+
+## W19 敌机距离 LOD（scripts/model/enemy_model.gd + scripts/game/enemy_manager.gd）
+
+三档保真度（tier0 全量 / tier1 中去 greebles+边线+座舱细节 / tier2 极简轮廓盒），
+锚点/前向同构：同 _center_fill 枢轴（bbox 中心=原点）、同归一化标量 s（取自全量 fill，
+tier1/2 不重算 → 换档无缩放 pop）。tier1 = 面积过滤（LOD_AREA_MID 0.35 m² 以下三角形丢弃，
+去边线网格）；tier2 = 轮廓盒（12 三角形，bbox 跨度×s）。ew 云/环 tier1 保留（轮廓辉光），
+tier2 去除；dk 0.32× 根缩放三档同施。
+
+- **enemy_manager.gd 换档律**：<5 km tier0 / 5-12 km tier1 / 12-20 km tier2 / >20 km 剔除
+  （CULL_DIST 外界不变）；迟滞 ±500 m（阈值带两侧 500 m 内不换档防边界抖动）；节流 0.5 s
+  防 thrash；换档只换 model_body 的 mesh 资源与 scale（节点池化保留）；_lod=-1 标记新获节点
+  首档无迟滞直派。lod_tiers() 暴露 vid→tier 供测试/集成观测。
+- **实测三角形**（inventory）：delta 108/42/12、faf 96/49/12、dk 96/49/12、mimic 108/42/12
+  （t0/t1/t2）。锚点中心偏移：tier1 ≤0.8 m（面积过滤去除极值 greeble 所致，容差 1.5 m 内）、
+  tier2 0.0 m（盒以枢轴中心构建）。
+- **性能（perf_harness recon 10s 窗体）**：before（stash 还原）primitives_avg 43971 / fps 59.6
+  (min 58.4)；after primitives_avg 43971 / fps 60.0 (min 60.0)。harness recon 场景敌机均 <5 km
+  → tier0 no-op（差 0，设计如此）；中距负载削减按 inventory 计：8 km 敌机 108→42（−61%）、
+  16 km 敌机 108→12（−89%）/架。
+- **tests/enemy_lod_test.gd**（headless，退出码 0/1）：(a) 四机型三档三角形单调递减且 >0；
+  (b) 三档 bbox 中心同构 ≤1.5 m；(c) manager 3/8/16 km → tier 0/1/2、22 km 剔除（visible=false）；
+  (d) 迟滞 ±300 m 振荡不换档、±700 m 穿越换档；(e) 全档变换有限。
