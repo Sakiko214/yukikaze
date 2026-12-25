@@ -1270,3 +1270,43 @@ flight_st["pos"]，使下一帧镜像与回绕一致。
 既有红**（stash 对照实证与本次改动无关，yuki-input 敌机平价在途）；--headless --quit
 exit 0；--import 零告警；DEMO=2 回归截图与基线一致（shot_w12_demo2.png，400 帧无击坠
 故无世界文字，符合预期）。
+
+## PERF（W16a 性能测量 harness 与四模式基线）
+
+`tools/perf_harness.gd` + `tools/perf_harness.tscn`（Node 场景；ledger v2 W16a）。
+运行：`C:\pinoeer\tools\godot\godot.exe --path <godot dir> res://tools/perf_harness.tscn`
+环境：`YUKIKAZE_PERF_MODE=title|recon|faf|banshee`（默认 title）、`YUKIKAZE_PERF_SECONDS`
+（默认 10）、`YUKIKAZE_PERF_OUT=<json>`。窗口化运行（fps 需真实渲染；`-s` 脚本模式无渲染
+循环，fps 恒 0）。模式启动复用 main.gd 路径：main.tscn deferred 入 root（_ready 期间 root
+busy，直接 add_child 会失败），首帧后 `_on_mode_start(mode, mode=="banshee")`。
+
+### 度量可用性发现（Godot 4.8 实测）
+- 窗口化运行时 Performance monitor **停留在初始值**：TIME_FPS=0、
+  RENDER_TOTAL_PRIMITIVES_IN_FRAME=12、RENDER_TOTAL_DRAW_CALLS_IN_FRAME=13、
+  OBJECT_COUNT=7（box+camera 探针实证：frames_drawn 实跑 ~119/s 而 monitor 不动）。
+- 4.8 不存在的 monitor：MEMORY_DYNAMIC、RENDER_TOTAL_VERTEX_COUNT、OBJECTS_IN_TREE、
+  NODE_COUNT（Performance.get 返回 null）。monitor API 为 name-based：Performance.get(StringName)。
+- 因此 harness 自测：fps = ΔEngine.get_frames_drawn()/Δt（每秒采样，首秒 boot 间隔不计）；
+  primitives = 可见 MeshInstance3D 网格三角形和（surface_get_array_len/3，mesh 级缓存；
+  树内可见上界、无视锥剔除）；draw_calls 代理 = 可见实例数；nodes = SceneTree.get_node_count()
+  （live）；objects = OBJECT_COUNT monitor（标 stale）。JSON 附 monitors_stale 与 notes。
+- 导出 exe 编译时无 path-override 支持（"compiled without support for path overrides"）→
+  harness 场景无法从导出包运行；导出包性能待 main.gd 所有者加 YUKIKAZE_PERF=1 环境钩子
+  在游戏循环内 dump 同构 JSON（后续单位）。
+
+### 基线表（本机窗口化、RTX Spark N1X 真实 GPU——非 SwiftShader；低配目标为核显，
+### harness 为测量仪器，缓解在后）
+| mode | seconds | fps_avg | fps_min | fps_p95 | primitives_avg | nodes_avg | visible_instances_avg |
+|---|---|---|---|---|---|---|---|
+| title | 10 | 59.7 | 58.1 | 60.0 | 0（UI-only 基线） | 43 | 1 |
+| recon | 10 | 59.3 | 57.5 | 60.0 | 43935 | 698 | 422 |
+| faf | 10 | 59.9 | 59.0 | 60.1 | 39735 | 554 | 321 |
+| banshee | 10 | 59.9 | 59.1 | 60.0 | 56315 | 711 | 433 |
+vsync 封顶 ~60；banshee 三角形量最大（56.3k），为低配首优化目标。
+
+### 缓解 backlog（低配核显）
+- 设施基元合并/实例化（facilities 每 faction 合并网格，先例 df2f807 CIWS 静态合并）。
+- 敌机模型距离 LOD（enemy_model 低多边形已在；加 LOD 档）。
+- 喷焰门控已有（perfLevel）；terrain 网格密度 YUKIKAZE_TERRAIN_GRID 默认 129 已下调。
+- 视锥/遮挡剔除候选：main.gd YUKIKAZE_CULLTEST 钩子已留（W10-W17 所有者）。
+- draw-call 压缩：可见实例 422-433（recon/banshee）为合并优先对象。
