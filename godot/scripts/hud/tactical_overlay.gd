@@ -35,6 +35,8 @@ const COL := {
 	"hit": Color(1.0, 210.0 / 255.0, 90.0 / 255.0),
 }
 const RADAR_R := 78.0
+const LABEL_DY_SHOTS := 12.0    # SHOTS/HITS/KILLS 标签相对雷达圆底（rcy+rr）偏移
+const LABEL_DY_WING := 36.0     # 僚机指令标签相对雷达圆底偏移（双行标签栈，9px 文本）
 const RADAR_RANGE_M := 50000.0
 
 var _ctrl: Control = null
@@ -93,7 +95,10 @@ static func radar_xy(rel: Dictionary, yaw: float, rcx: float, rcy: float,
 	return { "x": rcx + clampf(fx * sc, -lim, lim), "y": rcy - clampf(fz * sc, -lim, lim) }
 
 static func radar_layout(vp_w: float, vp_h: float) -> Dictionary:
-	return { "rr": RADAR_R, "rcx": vp_w - M - RADAR_R - 86.0, "rcy": vp_h - M - RADAR_R - 8.0 }
+	# 底边距 32（原 8）：雷达圆下双行标签栈（rcy+rr+12/+36）须完整落在视口内——
+	# 僚机指令标签原 rcy+rr+36 = vp_h+10 跨底边裁切（全高度皆然，800×600 最甚）；
+	# 改 32 后双行底边 = vp_h-9.5 / vp_h-33.5，全高度不裁切（window_size_test 回归）。
+	return { "rr": RADAR_R, "rcx": vp_w - M - RADAR_R - 86.0, "rcy": vp_h - M - RADAR_R - 32.0 }
 
 # 接触/标记形状与配色选择
 static func contact_style(c: Dictionary) -> Dictionary:
@@ -308,8 +313,8 @@ func _draw_content(c: Control) -> void:
 			c.draw_rect(Rect2(rcx - 60.0 + k * 12.0, rcy - rr - 8.0, 10.0, 5.0),
 				mcol if k < mon else COL.bg * Color(1, 1, 1, 0.4), true)
 	var wing: Dictionary = Dfull.get("wing", {})
-	_label_c(c, rcx, rcy + rr + 36.0, "僚机指令 " + str(wing.get("name", "跟随编队")) + (" → " + str(wing.get("tgt", "")) if wing.get("tgt", null) != null else ""), COL.teal, 9)
-	_label_c(c, rcx, rcy + rr + 12.0, "SHOTS " + str(int(Dfull.get("shots", 0))) + "  HITS " + str(int(Dfull.get("hits", 0))) + "  KILLS " + str(int(Dfull.get("kills", 0))), COL.dim, 9)
+	_label_c(c, rcx, rcy + rr + LABEL_DY_WING, "僚机指令 " + str(wing.get("name", "跟随编队")) + (" → " + str(wing.get("tgt", "")) if wing.get("tgt", null) != null else ""), COL.teal, 9)
+	_label_c(c, rcx, rcy + rr + LABEL_DY_SHOTS, "SHOTS " + str(int(Dfull.get("shots", 0))) + "  HITS " + str(int(Dfull.get("hits", 0))) + "  KILLS " + str(int(Dfull.get("kills", 0))), COL.dim, 9)
 	# jam 雪花（26 条步进 band 噪声）
 	var jg: Dictionary = D.jam
 	if bool(jg.gate):

@@ -1899,3 +1899,32 @@ yuki-audit window_size_test/label 修复——无新增失败）；--quit exit 0
 **截图**：boot 存储 1600×900 → 窗口以 1600×900 开启、标题显示「分辨率 1600×900」
 （win_title_1600.png 读验）；重导出 Windows exe → 标题含选择器（win_exe_title.png，
 配置回默认后显示「窗口默认」）读验。
+
+## WINDOWS 尺寸适配（issue-1 标签裁切修复 + window_size_test 回归）
+
+多分辨率验证（win_resolution_report，Temp artifact）发现：雷达圆下双行标签栈中
+僚机指令标签绘制于 `rcy+rr+36`，而 radar_layout 底边距 8 → `rcy = vp_h-104` →
+标签 y = vp_h+10 **跨底边裁切（全高度皆然，800×600 最甚）**。
+
+**修复（tactical_overlay.gd）**：radar_layout 底边距 `-8.0 → -32.0`（双行标签底边
+= vp_h-9.5 / vp_h-33.5，全高度不裁切；雷达圆整体上移 24px，内部标签布局/顺序/
+行距 24 保留）。标签偏移导出为常量 `LABEL_DY_SHOTS := 12.0` / `LABEL_DY_WING := 36.0`
+（:38-39，:316-317 引用）供回归测试引用。**intended position 保留**：1280×720 双行
+中心 = vp_h-38 / vp_h-14（完整可见——修复前僚机指令为跨边残影）。
+
+**issue-2（≤800 宽顶栏相邻）**：顶栏几何在 hud_panel.gd（_panel(c, M, M, 224, 104)
+:217 等）——非本单元所有权 → 记录为 ≤800px 已知 cosmetic 限制（固定像素面板宽 vs
+窄视口；≤900px 宽时缩/堆叠任务面板为脚本 lane 缓解项）。
+
+**tests/window_size_test.gd（新，headless，退出码 0/1）**：(a) 800×600/1280×720/
+1920×1080 三尺寸 radar_layout 静态合成视口注入——双行标签底边 < vp_h + 雷达圆/右锚
+在界内；(b) 1280×720 intended position 保留（双行中心 == vp_h-38/vp_h-14，1e-6）+
+行距 24 + 顺序 + 底边距常量 32 护栏；(c) 合成视口注入（与 tactical_overlay_test 同律：
+feed extras vp_w/vp_h；CanvasLayer _ready 延迟首帧——add_child 后 await 一帧，
+scene_test 同律）三尺寸 feed 不崩 + 根含 Control 子节点。
+
+**验证**：window_size_test 0 failures；全 39 套件绿；--headless --quit 0；--import 0
+警告；窗口化 800×600/1280×720 截图（Temp cap_fix_*.png）——双行标签完整可见不裁切。
+注：窗口化内部视口尺寸受 yuki-unity-probe 在飞 main.gd/project.godot WIP 扰动
+（1600×900 / 1152×648 响应 800×600 / 1280×720 请求）——vp_h=600/720 的精确验证由
+静态测试承担；截图验证标签栈可见性于实际渲染视口。
